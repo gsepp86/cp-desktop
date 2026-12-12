@@ -10,8 +10,7 @@
 
 use crate::platform::{Anchor, Platform, PlatformEvent, SurfaceId, SurfaceKind, SurfaceSpec, WindowInfo};
 use std::collections::HashMap;
-use std::os::fd::{AsFd, FromRawFd, OwnedFd};
-use std::time::Duration;
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};use std::time::Duration;
 use tiny_skia::Pixmap;
 use vetro_core::keys::XkbMapper;
 use vetro_ui::Canvas;
@@ -675,5 +674,3 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WlState {
         }
     }
 }
-
-use std::os::unix::io::AsRawFd;

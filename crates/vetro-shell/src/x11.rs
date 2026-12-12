@@ -492,7 +492,7 @@ impl Platform for X11Platform {
                     rows as u16,
                     0,
                     row_start as i16,
-                    0,
+                    0u8,
                     self.depth,
                     ImageFormat::Z_PIXMAP,
                     &converted[start..end],

@@ -1,8 +1,7 @@
 //! The event file: one JSON document, an atomic save, and a day index that is
 //! rebuilt whenever the contents change.
 
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};
-use std::collections::BTreeMap;
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime};use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::model::{Event, Occurrence, Reminder};

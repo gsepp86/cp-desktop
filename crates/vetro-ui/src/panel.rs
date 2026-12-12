@@ -2,7 +2,7 @@
 
 use crate::canvas::{Canvas, Rect};
 use crate::icons::{self, Icon};
-use crate::widgets::{self, Cursor, HitId, Ui};
+use crate::widgets::{Cursor, HitId, Ui};
 use std::sync::Arc;
 use vetro_core::config::{Config, PanelPosition};
 use vetro_core::theme::Rgba;

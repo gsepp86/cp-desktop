@@ -32,7 +32,7 @@ use vetro_core::{tr, Lang};
 use vetro_ui::calendar_view::{self, CalendarAction, CalendarState};
 use vetro_ui::panel::{self, PanelAction, PanelState, TaskItem};
 use vetro_ui::screensaver::{self, SaverState};
-use vetro_ui::settings_view::{self, SettingsEvent, SettingsPage, SettingsState};
+use vetro_ui::settings_view::{SettingsEvent, SettingsPage, SettingsState};
 use vetro_ui::startmenu::{self, StartAction, StartMenuState};
 use vetro_ui::widgets::AppIcons;
 use vetro_ui::{Canvas, Icon, Ui};
