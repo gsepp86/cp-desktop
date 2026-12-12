@@ -545,9 +545,10 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
     ui.canvas
         .fill_rect(Rect::new(0.0, 0.0, rail_width, bounds.h), theme.surface.fade(0.45));
     let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
+    let user_shown = ui.canvas.ellipsize(&user, 13.0, rail_width - 40.0);
     ui.canvas.text_in(
         Rect::new(16.0, 14.0, rail_width - 28.0, 24.0),
-        &ui.canvas.ellipsize(&user, 13.0, rail_width - 40.0),
+        &user_shown,
         13.0,
         theme.text,
     );
@@ -666,9 +667,10 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
                     12.5,
                     theme.text,
                 );
+                let hint_shown = ui.canvas.ellipsize(tr(lang, hint), 10.0, rect.w - 80.0);
                 ui.canvas.text_in(
                     Rect::new(rect.x, rect.y + 21.0, rect.w - 70.0, 16.0),
-                    &ui.canvas.ellipsize(tr(lang, hint), 10.0, rect.w - 80.0),
+                    &hint_shown,
                     10.0,
                     theme.text_secondary,
                 );
@@ -714,9 +716,10 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
                     12.5,
                     theme.text,
                 );
+                let hint_shown = ui.canvas.ellipsize(tr(lang, hint), 10.0, rect.w - 140.0);
                 ui.canvas.text_in(
                     Rect::new(rect.x, rect.y + 21.0, rect.w - 130.0, 16.0),
-                    &ui.canvas.ellipsize(tr(lang, hint), 10.0, rect.w - 140.0),
+                    &hint_shown,
                     10.0,
                     theme.text_secondary,
                 );

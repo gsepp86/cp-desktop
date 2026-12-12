@@ -13,6 +13,7 @@ use vetro_calendar::nlp::{parse_quick_add, QuickAdd};
 use vetro_calendar::recur::last_day_of_month;
 use vetro_calendar::store::CalendarStore;
 use vetro_core::config::Config;
+use vetro_core::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalendarView {
@@ -468,7 +469,7 @@ fn draw_agenda(
     if occurrences.is_empty() {
         ui.canvas.text_in(
             Rect::new(bounds.x, list_top, bounds.w, 20.0),
-            "Nothing scheduled — type below to add something",
+            tr(state_lang(), "shell.nothing"),
             11.5,
             theme.text_disabled,
         );
@@ -480,7 +481,7 @@ fn draw_agenda(
     if reminder_top > list_top + 30.0 && !reminders.is_empty() {
         ui.canvas.text_in(
             Rect::new(bounds.x, reminder_top - 18.0, bounds.w, 16.0),
-            "Reminders",
+            tr(state_lang(), "shell.reminders"),
             11.0,
             theme.text_secondary,
         );
@@ -524,6 +525,12 @@ pub fn month_name(month: u32) -> &'static str {
         11 => "November",
         _ => "December",
     }
+}
+
+/// The calendar view keeps its own language so the shell can switch it without
+/// threading a `Lang` through every call.
+fn state_lang() -> vetro_core::Lang {
+    vetro_core::Lang::resolve("")
 }
 
 pub fn weekday_name(day: Weekday) -> &'static str {
