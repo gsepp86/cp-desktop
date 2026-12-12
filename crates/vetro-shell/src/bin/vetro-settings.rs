@@ -68,7 +68,13 @@ fn run(page: SettingsPage) -> Result<(), String> {
                     send_detached(Command::Apply { change });
                 }
                 SettingsEvent::Close => running = false,
+                SettingsEvent::RefreshDevices => state.refresh_devices(),
             }
+        }
+
+        // Read the hardware the first time the devices page is opened.
+        if state.page == SettingsPage::Devices && !state.devices_loaded {
+            state.refresh_devices();
         }
 
         let timeout = if ui.hover.is_some() || ui.pressed.is_some() {
