@@ -26,8 +26,13 @@ jobs:
           cargo check --workspace --all-targets --message-format=short 2>&1 | tee check.log
           status=${PIPESTATUS[0]}
           echo "::group::errors only"
-          grep -E "^(crates|error|warning: unused)" check.log | grep -E "error" | head -60
+          grep "error" check.log | head -40
           echo "::endgroup::"
+          if [ $status -ne 0 ]; then
+            echo "::group::first error in detail"
+            cargo check --workspace --all-targets 2>&1 | grep -A 18 "^error" | head -80
+            echo "::endgroup::"
+          fi
           exit $status
 
       - name: Test

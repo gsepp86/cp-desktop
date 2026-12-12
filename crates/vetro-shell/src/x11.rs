@@ -484,6 +484,7 @@ impl Platform for X11Platform {
             let rows = (height as usize - row_start).min(rows_per_band);
             let start = row_start * row_bytes;
             let end = start + rows * row_bytes;
+            let slice = &converted[start..end];
             self.conn
                 .put_image(
                     data.window,
@@ -492,10 +493,10 @@ impl Platform for X11Platform {
                     rows as u16,
                     0,
                     row_start as i16,
-                    0u8,
+                    0,
                     self.depth,
                     ImageFormat::Z_PIXMAP,
-                    &converted[start..end],
+                    slice,
                 )
                 .map_err(|e| e.to_string())?;
             row_start += rows;
