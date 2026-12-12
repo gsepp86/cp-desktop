@@ -381,6 +381,7 @@ fn allocate_buffer(
     let file: OwnedFd = unsafe { OwnedFd::from_raw_fd(fd) };
     let pool = shm.create_pool(file.as_fd(), len as i32, qh, ());
     let buffer = pool.create_buffer(
+        0,
         width as i32,
         height as i32,
         stride as i32,
@@ -562,7 +563,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
                     });
                 }
             }
-            wl_pointer::Event::Motion { surface_x, surface_y } => {
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => {
                 state.pointer_position = (surface_x as f32, surface_y as f32);
                 if let Some(id) = state.pointer_surface {
                     state.events.push(PlatformEvent::Pointer {

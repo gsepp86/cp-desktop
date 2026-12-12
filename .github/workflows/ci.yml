@@ -21,7 +21,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Check
-        run: cargo check --workspace --all-targets
+        run: |
+          set +e
+          cargo check --workspace --all-targets --message-format=short 2>&1 | tee check.log
+          status=${PIPESTATUS[0]}
+          echo "::group::errors only"
+          grep -E "^(crates|error|warning: unused)" check.log | grep -E "error" | head -60
+          echo "::endgroup::"
+          exit $status
 
       - name: Test
         run: cargo test --workspace
