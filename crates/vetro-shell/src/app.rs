@@ -6,7 +6,16 @@
 //! resource story of the panel.
 
 use crate::ipc_server::IpcServer;
-use crate::platform::{self, Platform, PlatformEvent, SurfaceKind, SurfaceSpec, SurfaceId};
+use crate::platform::{self, Platform, PlatformEvent, SurfaceId, SurfaceKind, SurfaceSpec};
+
+/// Which popup a command refers to; `close` takes this so it never borrows a
+/// field of `self` at the same time as `self`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceSlot {
+    Start,
+    Calendar,
+    Preview,
+}
 use chrono::{Datelike, Local, NaiveDateTime, Timelike};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant, SystemTime};
@@ -205,10 +214,23 @@ impl Shell {
         Ok(id)
     }
 
-    fn close(&mut self, id: &mut Option<SurfaceId>) {
-        if let Some(surface) = id.take() {
+    fn close(&mut self, which: SurfaceSlot) {
+        let id = match which {
+            SurfaceSlot::Start => self.start_id.take(),
+            SurfaceSlot::Calendar => self.calendar_id.take(),
+            SurfaceSlot::Preview => self.preview_id.take(),
+        };
+        if let Some(surface) = id {
             self.platform.destroy_surface(surface);
             self.entries.retain(|entry| entry.id != surface);
+        }
+    }
+
+    fn is_open(&self, which: SurfaceSlot) -> bool {
+        match which {
+            SurfaceSlot::Start => self.start_id.is_some(),
+            SurfaceSlot::Calendar => self.calendar_id.is_some(),
+            SurfaceSlot::Preview => self.preview_id.is_some(),
         }
     }
 
@@ -254,10 +276,10 @@ impl Shell {
 
     fn toggle_start(&mut self) -> Result<(), String> {
         if self.start_id.is_some() {
-            self.close(&mut self.start_id);
+            self.close(SurfaceSlot::Start);
             Ok(())
         } else {
-            self.close(&mut self.calendar_id);
+            self.close(SurfaceSlot::Calendar);
             self.open_start()
         }
     }
@@ -266,7 +288,7 @@ impl Shell {
         if self.calendar_id.is_some() {
             return Ok(());
         }
-        self.close(&mut self.start_id);
+        self.close(SurfaceSlot::Start);
         let width = 420.0;
         let height = (self.screen.1 - self.config.panel.height).min(660.0);
         // Attached to the bar, like the start menu.
@@ -278,7 +300,7 @@ impl Shell {
 
     fn toggle_calendar(&mut self) -> Result<(), String> {
         if self.calendar_id.is_some() {
-            self.close(&mut self.calendar_id);
+            self.close(SurfaceSlot::Calendar);
             Ok(())
         } else {
             self.open_calendar()
@@ -506,7 +528,7 @@ impl Shell {
                         return IpcEvent::Error { message: err };
                     }
                 }
-                self.close(&mut self.start_id);
+                self.close(SurfaceSlot::Start);
                 IpcEvent::Ok
             }
             IpcCommand::ToggleStart => {
@@ -514,7 +536,7 @@ impl Shell {
                 IpcEvent::Ok
             }
             IpcCommand::CloseStart => {
-                self.close(&mut self.start_id);
+                self.close(SurfaceSlot::Start);
                 IpcEvent::Ok
             }
             IpcCommand::ToggleCalendar => {
@@ -527,7 +549,7 @@ impl Shell {
             }
             IpcCommand::OpenSettings { page } => {
                 self.spawn_sidecar("vetro-settings", &["--page", &page]);
-                self.close(&mut self.start_id);
+                self.close(SurfaceSlot::Start);
                 IpcEvent::Ok
             }
             IpcCommand::ShowDesktop => {
@@ -802,7 +824,7 @@ impl Shell {
     }
 
     fn close_preview(&mut self) {
-        self.close(&mut self.preview_id);
+        self.close(SurfaceSlot::Preview);
         self.preview_tasks.clear();
     }
 
@@ -866,12 +888,12 @@ impl Shell {
                         eprintln!("vetro: {err}");
                     }
                 }
-                self.close(&mut self.start_id);
+                self.close(SurfaceSlot::Start);
             }
             StartAction::NewInstance(_) => {}
             StartAction::OpenSettings => {
                 self.spawn_sidecar("vetro-settings", &["--page", "system"]);
-                self.close(&mut self.start_id);
+                self.close(SurfaceSlot::Start);
             }
             StartAction::OpenCalendar => {
                 let _ = self.open_calendar();
@@ -885,7 +907,7 @@ impl Shell {
             StartAction::Shutdown => {
                 let _ = Command::new("systemctl").arg("poweroff").status();
             }
-            StartAction::Close => self.close(&mut self.start_id),
+            StartAction::Close => self.close(SurfaceSlot::Start),
         }
     }
 
@@ -937,7 +959,7 @@ impl Shell {
                 self.store.remove_event(id);
                 self.after_calendar_change();
             }
-            CalendarAction::Close => self.close(&mut self.calendar_id),
+            CalendarAction::Close => self.close(SurfaceSlot::Calendar),
         }
     }
 
@@ -995,9 +1017,9 @@ impl Shell {
             PlatformEvent::Key { id, key } => self.handle_key(id, key),
             PlatformEvent::CloseRequest { id } => {
                 if self.start_id == Some(id) {
-                    self.close(&mut self.start_id);
+                    self.close(SurfaceSlot::Start);
                 } else if self.calendar_id == Some(id) {
-                    self.close(&mut self.calendar_id);
+                    self.close(SurfaceSlot::Calendar);
                 } else if self.preview_id == Some(id) {
                     self.close_preview();
                 } else if self.panel_id == Some(id) {
@@ -1064,8 +1086,8 @@ impl Shell {
         // Panel shortcuts, Windows 11 style.
         use vetro_core::keys::sym;
         if key.pressed && key.keysym == sym::ESCAPE {
-            self.close(&mut self.start_id);
-            self.close(&mut self.calendar_id);
+            self.close(SurfaceSlot::Start);
+            self.close(SurfaceSlot::Calendar);
             self.close_preview();
         }
     }
