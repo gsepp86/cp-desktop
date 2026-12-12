@@ -316,7 +316,9 @@ mod tests {
     }
 
     #[test]
-    fn three_fingers_right_is_next_app() {
+    fn three_fingers_right_is_previous_app() {
+        // Fingers moving right drag the workspace back, so it is the previous
+        // app, exactly like the Windows 11 gesture.
         let cfg = settings();
         let mut rec = GestureRecognizer::new(&cfg);
         rec.feed(TouchSample {
@@ -336,6 +338,30 @@ mod tests {
             })
             .unwrap();
         assert_eq!(event.direction, Direction::Right);
+        assert_eq!(action_for(&cfg, &event), GestureAction::PrevApp);
+    }
+
+    #[test]
+    fn three_fingers_left_is_next_app() {
+        let cfg = settings();
+        let mut rec = GestureRecognizer::new(&cfg);
+        rec.feed(TouchSample {
+            t_ms: 0,
+            x: 400.0,
+            y: 500.0,
+            fingers: 3,
+            phase: TouchPhase::Began,
+        });
+        let event = rec
+            .feed(TouchSample {
+                t_ms: 30,
+                x: 280.0,
+                y: 502.0,
+                fingers: 3,
+                phase: TouchPhase::Moved,
+            })
+            .unwrap();
+        assert_eq!(event.direction, Direction::Left);
         assert_eq!(action_for(&cfg, &event), GestureAction::NextApp);
     }
 

@@ -199,7 +199,11 @@ mod tests {
         manager.set_inhibited(true);
         assert_eq!(manager.update(Duration::from_secs(120)), PowerAction::None);
         manager.set_inhibited(false);
-        assert_eq!(manager.update(Duration::from_secs(120)), PowerAction::ScreenOff);
+        // Coming back from a long inhibition runs the ladder to where the idle
+        // time says it belongs, one transition at a time: 120 s is past the lock
+        // threshold, so that is the rung we land on.
+        assert_eq!(manager.update(Duration::from_secs(120)), PowerAction::Lock);
+        assert_eq!(manager.update(Duration::from_secs(120)), PowerAction::None);
     }
 
     #[test]
