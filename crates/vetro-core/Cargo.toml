@@ -1,0 +1,15 @@
+[package]
+name = "vetro-core"
+description = "Config, theme, app catalog, gestures and IPC shared by the Vetro desktop shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+chrono.workspace = true
+tiny-skia.workspace = true
+xkbcommon.workspace = true

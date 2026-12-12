@@ -1,0 +1,127 @@
+//! `vetro-settings` — the settings window.
+//!
+//! It owns its own surface, applies changes to `config.toml` and tells the panel
+//! through the IPC socket so the bar updates immediately.
+
+use chrono::Timelike;
+use std::time::{Duration, Instant};
+use vetro_core::config::{Config, ScreensaverStyle};
+use vetro_core::ipc::{send_detached, Command, SettingChange};
+use vetro_core::theme::Theme;
+use vetro_shell::platform::{self, Platform, PlatformEvent, SurfaceSpec};
+use vetro_ui::settings_view::{self, SettingsEvent, SettingsPage, SettingsState};
+use vetro_ui::{Canvas, Ui};
+
+fn main() {
+    let page = std::env::args()
+        .position(|arg| arg == "--page")
+        .and_then(|index| std::env::args().nth(index + 1))
+        .map(|name| SettingsPage::from_id(&name))
+        .unwrap_or(SettingsPage::System);
+
+    if let Err(err) = run(page) {
+        eprintln!("vetro-settings: {err}");
+        std::process::exit(1);
+    }
+}
+
+fn run(page: SettingsPage) -> Result<(), String> {
+    let (mut config, warnings) = Config::load();
+    for warning in warnings {
+        eprintln!("vetro-settings: {warning}");
+    }
+    let mut theme = Theme::from_config(&config);
+    let mut platform = platform::connect()?;
+    let scale = platform.scale();
+    let (width, height) = (880.0, 620.0);
+    let spec = SurfaceSpec::window(width, height, &format!("Vetro — {}", page_title(page)));
+    let id = platform.create_surface(spec)?;
+    let canvas = Canvas::try_new(width, height, scale, &config.theme.font)?;
+    let mut ui = Ui::new(canvas, theme.clone());
+    let mut state = SettingsState::new(page, config.lang());
+    let mut running = true;
+    let mut last_frame = Instant::now();
+
+    eprintln!("vetro-settings: {} ({})", page.id(), platform.name());
+
+    while running {
+        let dt = last_frame.elapsed().as_secs_f32().clamp(0.001, 0.1);
+        last_frame = Instant::now();
+        ui.begin_frame(dt);
+        let event = settings_view::draw(&mut ui, &mut state, &config);
+        ui.end_frame();
+
+        if platform.opaque() {
+            ui.canvas.flatten(theme.surface.fade(1.0));
+        }
+        platform.present(id, &ui.canvas)?;
+
+        if let Some(event) = event {
+            match event {
+                SettingsEvent::Change(change) => {
+                    config.apply(&change);
+                    theme = Theme::from_config(&config);
+                    ui.theme = theme.clone();
+                    if let Err(err) = config.save() {
+                        eprintln!("vetro-settings: cannot save config: {err}");
+                    }
+                    send_detached(Command::Apply { change });
+                }
+                SettingsEvent::Close => running = false,
+            }
+        }
+
+        let timeout = if ui.hover.is_some() || ui.pressed.is_some() {
+            platform::FRAME
+        } else {
+            platform::IDLE_TICK
+        };
+        for event in platform.poll(timeout)? {
+            match event {
+                PlatformEvent::Pointer { x, y, .. } => ui.set_pointer(x, y, true),
+                PlatformEvent::Leave { .. } => ui.pointer_leave(),
+                PlatformEvent::Button { x, y, pressed, .. } => {
+                    if pressed {
+                        ui.pointer_down(x, y);
+                    } else {
+                        ui.pointer_up(x, y);
+                    }
+                }
+                PlatformEvent::Scroll { x, y, dy, .. } => {
+                    let delta = if dy > 0.0 { -1 } else { 1 };
+                    state.scroll = (state.scroll as i32 + delta).max(0) as u32;
+                    ui.set_pointer(x, y, true);
+                }
+                PlatformEvent::Configure { width, height, .. } => {
+                    ui.canvas.resize(width.max(1.0), height.max(1.0), scale)?;
+                }
+                PlatformEvent::Key { key, .. } => {
+                    if key.pressed && key.keysym == vetro_core::keys::sym::ESCAPE {
+                        running = false;
+                    }
+                }
+                PlatformEvent::CloseRequest { .. } | PlatformEvent::Disconnected => running = false,
+                _ => {}
+            }
+        }
+        // Keep the clock-driven rows honest across midnight.
+        if chrono::Local::now().hour() == 0 && state.page == SettingsPage::About {
+            let _ = ScreensaverStyle::Clock;
+        }
+        std::thread::sleep(Duration::from_millis(0));
+    }
+    platform.destroy_surface(id);
+    Ok(())
+}
+
+fn page_title(page: SettingsPage) -> &'static str {
+    match page {
+        SettingsPage::System => "System",
+        SettingsPage::Personalization => "Appearance",
+        SettingsPage::Gestures => "Gestures",
+        SettingsPage::Power => "Power",
+        SettingsPage::Screensaver => "Screensaver",
+        SettingsPage::Calendar => "Calendar",
+        SettingsPage::About => "About",
+    }
+}

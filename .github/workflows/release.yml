@@ -1,0 +1,80 @@
+name: release
+
+# Builds static-ish Linux binaries and attaches them to a GitHub release.
+# Run it manually (Actions -> release -> Run workflow) or by pushing a v* tag.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to create (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev clang
+          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
+            sudo apt-get install -y gcc-aarch64-linux-gnu
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }} --bins
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+
+      - name: Package
+        run: |
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          NAME="vetro-${VERSION}-${{ matrix.target }}"
+          mkdir -p "dist/$NAME"
+          cp target/${{ matrix.target }}/release/vetro-{panel,settings,calendar,screensaver,powerd} "dist/$NAME/"
+          cp README.md "dist/$NAME/"
+          cp -r docs "dist/$NAME/"
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          echo "ARCHIVE=dist/$NAME.tar.gz" >> "$GITHUB_ENV"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: Vetro ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: ${{ env.ARCHIVE }}
+          body: |
+            Desktop environment in stile Windows 11 per Linux (Wayland e X11).
+
+            **Installazione**
+            ```bash
+            tar xzf vetro-*.tar.gz
+            sudo install -Dm755 vetro-*/vetro-{panel,settings,calendar,screensaver,powerd} /usr/local/bin/
+            ```
+            Richiede `libxkbcommon`. Su Wayland serve un compositor con
+            `wlr-layer-shell`; su X11 un window manager con EWMH.
+
+            Vedi il README per configurazione, comandi IPC e limiti noti.

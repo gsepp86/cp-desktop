@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="sbg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f7f9"/>
+      <stop offset="1" stop-color="#eeeeF2"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="760" fill="url(#sbg)"/>
+
+  <!-- window -->
+  <g>
+    <rect x="140" y="60" width="1000" height="640" rx="12" fill="#ffffff" stroke="#000000" stroke-opacity="0.12"/>
+    <!-- nav rail -->
+    <rect x="140" y="60" width="230" height="640" rx="12" fill="#f2f2f5"/>
+    <rect x="360" y="60" width="10" height="640" fill="#f2f2f5"/>
+    <text x="164" y="94" fill="#1b1b1b" font-size="13" font-weight="600">mattia</text>
+
+    <g font-size="12.5">
+      <rect x="152" y="112" width="206" height="32" rx="6" fill="#e4e4ea"/>
+      <rect x="152" y="146" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="180" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="214" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="248" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="282" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="316" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="350" width="206" height="32" rx="6" fill="none"/>
+    </g>
+    <rect x="154" y="122" width="3" height="12" rx="1.5" fill="#005fb8"/>
+    <g fill="#1b1b1b">
+      <text x="190" y="133" font-weight="600">Sistema</text>
+      <text x="190" y="167" fill="#3a3a3a">Aspetto</text>
+      <text x="190" y="201" fill="#3a3a3a">Gesti</text>
+      <text x="190" y="235" fill="#3a3a3a">Risparmio energetico</text>
+      <text x="190" y="269" fill="#3a3a3a">Salvaschermo</text>
+      <text x="190" y="303" fill="#3a3a3a">Calendario</text>
+      <text x="190" y="337" fill="#3a3a3a">Applicazioni</text>
+      <text x="190" y="371" fill="#3a3a3a">Informazioni</text>
+    </g>
+    <g fill="none" stroke="#005fb8" stroke-width="1.3" stroke-linecap="round">
+      <rect x="166" y="122" width="14" height="11" rx="2"/>
+      <line x1="173" y1="137" x2="173" y2="141"/>
+      <circle cx="173" cy="157" r="4"/>
+      <path d="M166 167h14M170 151l-2-3M176 151l2-3M171 169v2M176 169v2"/>
+      <rect x="166" y="188" width="5" height="5"/>
+      <rect x="174" y="188" width="5" height="5"/>
+      <rect x="166" y="196" width="5" height="5"/>
+      <rect x="174" y="196" width="5" height="5"/>
+      <rect x="166" y="221" width="13" height="8" rx="2"/>
+      <rect x="178" y="224" width="2" height="3"/>
+      <circle cx="173" cy="257" r="6"/>
+      <path d="M173 253v4l3 2"/>
+      <rect x="166" y="287" width="14" height="12" rx="2"/>
+      <line x1="166" y1="292" x2="180" y2="292"/>
+      <circle cx="173" cy="357" r="4"/>
+      <path d="M166 367c1-3 4-4 7-4s6 1 7 4"/>
+    </g>
+
+    <!-- content -->
+    <text x="392" y="96" fill="#1b1b1b" font-size="19" font-weight="600">Sistema</text>
+    <line x1="392" y1="118" x2="1116" y2="118" stroke="#000000" stroke-opacity="0.10"/>
+
+    <text x="392" y="144" fill="#5a5a63" font-size="11">BARRA DELLE APPLICAZIONI</text>
+
+    <!-- rows -->
+    <g>
+      <text x="392" y="176" fill="#1b1b1b" font-size="12.5">Posizione</text>
+      <text x="392" y="192" fill="#6a6a73" font-size="10.5">Dove si trova la barra sullo schermo</text>
+      <rect x="986" y="164" width="124" height="26" rx="5" fill="#f7f7f9" stroke="#000000" stroke-opacity="0.18"/>
+      <text x="998" y="181" fill="#1b1b1b" font-size="11.5">In basso</text>
+      <path d="M1090 174l4 4 4-4" fill="none" stroke="#6a6a73" stroke-width="1.4" stroke-linecap="round"/>
+
+      <text x="392" y="222" fill="#1b1b1b" font-size="12.5">Altezza</text>
+      <text x="1094" y="222" fill="#6a6a73" font-size="11" text-anchor="end">48 px</text>
+      <rect x="392" y="232" width="718" height="4" rx="2" fill="#d4d4da"/>
+      <rect x="392" y="232" width="392" height="4" rx="2" fill="#005fb8"/>
+      <circle cx="784" cy="234" r="7" fill="#ffffff" stroke="#005fb8" stroke-width="2"/>
+
+      <text x="392" y="270" fill="#1b1b1b" font-size="12.5">Etichette</text>
+      <text x="392" y="286" fill="#6a6a73" font-size="10.5">Mostra il nome sotto ogni icona</text>
+      <rect x="1046" y="264" width="64" height="20" rx="10" fill="#d4d4da"/>
+      <circle cx="1056" cy="274" r="7" fill="#ffffff"/>
+
+      <text x="392" y="316" fill="#1b1b1b" font-size="12.5">Formato 24 ore</text>
+      <text x="392" y="332" fill="#6a6a73" font-size="10.5">15:30 invece di 3:30 PM</text>
+      <rect x="1046" y="310" width="64" height="20" rx="10" fill="#005fb8"/>
+      <circle cx="1100" cy="320" r="7" fill="#ffffff"/>
+
+      <text x="392" y="362" fill="#1b1b1b" font-size="12.5">Secondi</text>
+      <text x="392" y="378" fill="#6a6a73" font-size="10.5">Mostra i secondi nell'orologio</text>
+      <rect x="1046" y="356" width="64" height="20" rx="10" fill="#d4d4da"/>
+      <circle cx="1056" cy="366" r="7" fill="#ffffff"/>
+
+      <text x="392" y="410" fill="#5a5a63" font-size="11">ANTEPRIME</text>
+
+      <text x="392" y="442" fill="#1b1b1b" font-size="12.5">Miniature al passaggio</text>
+      <text x="392" y="458" fill="#6a6a73" font-size="10.5">Anteprima dal vivo del programma attivo</text>
+      <rect x="1046" y="436" width="64" height="20" rx="10" fill="#005fb8"/>
+      <circle cx="1100" cy="446" r="7" fill="#ffffff"/>
+
+      <text x="392" y="488" fill="#1b1b1b" font-size="12.5">Ritardo anteprima</text>
+      <text x="1094" y="488" fill="#6a6a73" font-size="11" text-anchor="end">250 ms</text>
+      <rect x="392" y="498" width="718" height="4" rx="2" fill="#d4d4da"/>
+      <rect x="392" y="498" width="180" height="4" rx="2" fill="#005fb8"/>
+      <circle cx="572" cy="500" r="7" fill="#ffffff" stroke="#005fb8" stroke-width="2"/>
+
+      <text x="392" y="536" fill="#5a5a63" font-size="11">LINGUA</text>
+      <text x="392" y="566" fill="#1b1b1b" font-size="12.5">Lingua</text>
+      <text x="392" y="582" fill="#6a6a73" font-size="10.5">Lingua dell'interfaccia</text>
+      <rect x="932" y="552" width="178" height="26" rx="5" fill="#f7f7f9"/>
+      <rect x="934" y="554" width="88" height="22" rx="4" fill="#005fb8"/>
+      <text x="977" y="569" fill="#ffffff" font-size="11.5" text-anchor="middle">English</text>
+      <text x="1066" y="569" fill="#5a5a63" font-size="11.5" text-anchor="middle">Italiano</text>
+    </g>
+  </g>
+</svg>

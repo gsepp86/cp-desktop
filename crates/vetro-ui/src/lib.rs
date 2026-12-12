@@ -1,0 +1,20 @@
+//! Immediate-mode drawing for the Vetro shell.
+//!
+//! Everything here is pure: a surface is a [`Canvas`], a frame is a function
+//! that draws into it, and a [`Ui`] collects hit regions while drawing so the
+//! platform backends can turn a click at `(x, y)` into an action.
+//!
+//! Coordinates are logical pixels; [`Canvas`] multiplies by the UI scale.
+
+pub mod calendar_view;
+pub mod canvas;
+pub mod icons;
+pub mod panel;
+pub mod screensaver;
+pub mod settings_view;
+pub mod startmenu;
+pub mod widgets;
+
+pub use canvas::{Canvas, Rect};
+pub use icons::Icon;
+pub use widgets::{Hit, HitId, Ui};

@@ -1,0 +1,401 @@
+//! `config.toml` — every knob the shell exposes, with sane defaults.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// `""`/`auto` follows `$LANG`; `en` and `it` force a language.
+    pub language: String,
+    pub theme: ThemeSettings,
+    pub panel: PanelSettings,
+    pub gestures: GestureSettings,
+    pub power: PowerSettings,
+    pub screensaver: ScreensaverSettings,
+    pub calendar: CalendarSettings,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            language: String::new(),
+            theme: ThemeSettings::default(),
+            panel: PanelSettings::default(),
+            gestures: GestureSettings::default(),
+            power: PowerSettings::default(),
+            screensaver: ScreensaverSettings::default(),
+            calendar: CalendarSettings::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    Dark,
+    Light,
+    Auto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeSettings {
+    pub mode: ThemeMode,
+    /// Hex colour, e.g. `#4cc2ff`. Empty means "Windows 11 default blue".
+    pub accent: String,
+    /// 0.0 = fully opaque, 1.0 = fully transparent mica.
+    pub transparency: f32,
+    pub animations: bool,
+    /// Multiplier on every animation duration.
+    pub animation_speed: f32,
+    pub corner_radius: f32,
+    /// Font family substring, e.g. `Inter`. Empty = auto-detect.
+    pub font: String,
+}
+
+impl Default for ThemeSettings {
+    fn default() -> Self {
+        Self {
+            mode: ThemeMode::Dark,
+            accent: String::new(),
+            transparency: 0.18,
+            animations: true,
+            animation_speed: 1.0,
+            corner_radius: 8.0,
+            font: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelPosition {
+    Bottom,
+    Top,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelSettings {
+    pub height: f32,
+    pub icon_size: f32,
+    pub position: PanelPosition,
+    pub show_labels: bool,
+    pub pinned: Vec<String>,
+    pub clock_24h: bool,
+    pub show_seconds: bool,
+    pub show_battery: bool,
+    pub show_network: bool,
+    pub show_volume: bool,
+    /// Thumbnails on hover (Windows 11 style task previews).
+    pub thumbnails: bool,
+    pub thumbnail_delay_ms: u64,
+    /// Height of the preview card, the width keeps the window's aspect ratio.
+    pub thumbnail_height: f32,
+    pub thumbnail_max_width: f32,
+    /// UI scale; 0.0 = detect from the monitor's DPI.
+    pub scale: f32,
+    /// Pixels taken away from fullscreen windows (the panel's exclusive zone).
+    pub reserve_space: bool,
+}
+
+impl Default for PanelSettings {
+    fn default() -> Self {
+        Self {
+            height: 48.0,
+            icon_size: 24.0,
+            position: PanelPosition::Bottom,
+            show_labels: false,
+            pinned: vec![
+                "firefox.desktop".into(),
+                "org.gnome.Nautilus.desktop".into(),
+                "org.gnome.Terminal.desktop".into(),
+                "code.desktop".into(),
+            ],
+            clock_24h: true,
+            show_seconds: false,
+            show_battery: true,
+            show_network: true,
+            show_volume: true,
+            thumbnails: true,
+            thumbnail_delay_ms: 250,
+            thumbnail_height: 132.0,
+            thumbnail_max_width: 260.0,
+            scale: 0.0,
+            reserve_space: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GestureSettings {
+    pub enabled: bool,
+    /// How many fingers a trackpad gesture needs before it is reported.
+    pub fingers: u8,
+    pub threshold_px: f32,
+    /// Minimum px/ms before a swipe counts.
+    pub velocity_px_ms: f32,
+    pub ms_between_events: u64,
+    pub swipe_up: String,
+    pub swipe_down: String,
+    pub swipe_left: String,
+    pub swipe_right: String,
+    pub four_finger_left: String,
+    pub four_finger_right: String,
+    pub pinch_in: String,
+    pub pinch_out: String,
+    pub tap_three: String,
+    /// Ignore gestures that start within this many px of a screen edge.
+    pub edge_guard_px: f32,
+}
+
+impl Default for GestureSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            fingers: 3,
+            threshold_px: 56.0,
+            velocity_px_ms: 0.12,
+            ms_between_events: 700,
+            swipe_up: "task-view".into(),
+            swipe_down: "show-desktop".into(),
+            swipe_left: "switch-app-next".into(),
+            swipe_right: "switch-app-prev".into(),
+            four_finger_left: "switch-desktop-next".into(),
+            four_finger_right: "switch-desktop-prev".into(),
+            pinch_in: "nothing".into(),
+            pinch_out: "nothing".into(),
+            tap_three: "search".into(),
+            edge_guard_px: 8.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PowerSettings {
+    pub enabled: bool,
+    /// Seconds of idle before the screen dims to `dim_level`.
+    pub dim_after_secs: u64,
+    pub dim_level: f32,
+    pub screen_off_after_secs: u64,
+    pub lock_after_secs: u64,
+    /// 0 disables suspend.
+    pub suspend_after_secs: u64,
+    /// Suspend earlier when the battery drops below this percentage (0 = off).
+    pub battery_suspend_at: u8,
+    /// Keep the session awake while a fullscreen window is focused.
+    pub inhibit_fullscreen: bool,
+}
+
+impl Default for PowerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dim_after_secs: 180,
+            dim_level: 0.35,
+            screen_off_after_secs: 300,
+            lock_after_secs: 600,
+            suspend_after_secs: 0,
+            battery_suspend_at: 5,
+            inhibit_fullscreen: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreensaverStyle {
+    Clock,
+    Blank,
+    Gradient,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreensaverSettings {
+    pub enabled: bool,
+    pub idle_secs: u64,
+    pub style: ScreensaverStyle,
+    /// Also lock the session (`loginctl lock-session`) when the saver starts.
+    pub lock: bool,
+    pub fade_in_ms: u64,
+    pub show_date: bool,
+}
+
+impl Default for ScreensaverSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            idle_secs: 240,
+            style: ScreensaverStyle::Clock,
+            lock: false,
+            fade_in_ms: 400,
+            show_date: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalendarSettings {
+    pub week_starts_monday: bool,
+    pub day_start_hour: u8,
+    pub day_end_hour: u8,
+    /// Default reminder lead time for new events, in minutes.
+    pub default_reminder_min: u32,
+    pub snooze_min: u32,
+    pub alarm_sound: bool,
+    pub show_week_numbers: bool,
+    pub agenda_days: u8,
+    /// Where events are stored; empty means the standard state directory.
+    pub storage_path: String,
+    pub timezone: String,
+}
+
+impl Default for CalendarSettings {
+    fn default() -> Self {
+        Self {
+            week_starts_monday: true,
+            day_start_hour: 7,
+            day_end_hour: 23,
+            default_reminder_min: 10,
+            snooze_min: 5,
+            alarm_sound: true,
+            show_week_numbers: true,
+            agenda_days: 14,
+            storage_path: String::new(),
+            timezone: String::new(),
+        }
+    }
+}
+
+impl Config {
+    pub fn path() -> PathBuf {
+        crate::config_dir().join("config.toml")
+    }
+
+    /// Load the config, repairing it in place when it is missing or broken.
+    /// Returns every problem that was fixed so the caller can log it.
+    pub fn load() -> (Config, Vec<String>) {
+        let path = Self::path();
+        let mut warnings = Vec::new();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) => {
+                let cfg = Config::default();
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    warnings.push(format!("{}: {err}", path.display()));
+                }
+                if let Err(err) = cfg.save() {
+                    warnings.push(format!("cannot write {}: {err}", path.display()));
+                }
+                return (cfg, warnings);
+            }
+        };
+        match toml::from_str::<Config>(&text) {
+            Ok(cfg) => (cfg, warnings),
+            Err(err) => {
+                warnings.push(format!("{} is invalid ({err}); using defaults", path.display()));
+                let cfg = Config::default();
+                let _ = cfg.save();
+                (cfg, warnings)
+            }
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let text = toml::to_string_pretty(self).unwrap_or_default();
+        crate::write_atomic(&Self::path(), text.as_bytes())
+    }
+
+    /// The interface language, honouring the explicit setting then `$LANG`.
+    pub fn lang(&self) -> crate::i18n::Lang {
+        crate::i18n::Lang::resolve(&self.language)
+    }
+
+    /// Merge values coming from the settings window.
+    pub fn apply(&mut self, change: &crate::ipc::SettingChange) {
+        use crate::ipc::SettingChange as S;
+        match change {
+            S::Language(code) => self.language = code.clone(),
+            S::ThemeMode(mode) => self.theme.mode = *mode,
+            S::Accent(hex) => self.theme.accent = hex.clone(),
+            S::Transparency(v) => self.theme.transparency = v.clamp(0.0, 0.9),
+            S::Animations(on) => self.theme.animations = *on,
+            S::AnimationSpeed(v) => self.theme.animation_speed = v.clamp(0.25, 3.0),
+            S::PanelPosition(p) => self.panel.position = *p,
+            S::PanelHeight(v) => self.panel.height = v.clamp(36.0, 96.0),
+            S::PanelLabels(on) => self.panel.show_labels = *on,
+            S::Clock24h(on) => self.panel.clock_24h = *on,
+            S::ClockSeconds(on) => self.panel.show_seconds = *on,
+            S::Thumbnails(on) => self.panel.thumbnails = *on,
+            S::ThumbnailDelay(v) => self.panel.thumbnail_delay_ms = *v,
+            S::Gestures(on) => self.gestures.enabled = *on,
+            S::GestureFingers(n) => self.gestures.fingers = (*n).clamp(2, 5),
+            S::GestureThreshold(v) => self.gestures.threshold_px = v.clamp(16.0, 400.0),
+            S::GestureBinding { slot, action } => self.gestures.set_binding(slot, action),
+            S::PowerEnabled(on) => self.power.enabled = *on,
+            S::DimAfter(secs) => self.power.dim_after_secs = *secs,
+            S::ScreenOffAfter(secs) => self.power.screen_off_after_secs = *secs,
+            S::LockAfter(secs) => self.power.lock_after_secs = *secs,
+            S::SuspendAfter(secs) => self.power.suspend_after_secs = *secs,
+            S::ScreensaverEnabled(on) => self.screensaver.enabled = *on,
+            S::ScreensaverIdle(secs) => self.screensaver.idle_secs = *secs,
+            S::ScreensaverStyle(style) => self.screensaver.style = *style,
+            S::ScreensaverLock(on) => self.screensaver.lock = *on,
+            S::CalendarWeekMonday(on) => self.calendar.week_starts_monday = *on,
+            S::CalendarReminder(min) => self.calendar.default_reminder_min = *min,
+            S::CalendarSnooze(min) => self.calendar.snooze_min = (*min).clamp(1, 60),
+            S::CalendarSound(on) => self.calendar.alarm_sound = *on,
+        }
+    }
+}
+
+impl GestureSettings {
+    /// Named gesture slots, used by the settings window and the gesture engine.
+    pub const SLOTS: [&'static str; 9] = [
+        "swipe-up",
+        "swipe-down",
+        "swipe-left",
+        "swipe-right",
+        "four-finger-left",
+        "four-finger-right",
+        "pinch-in",
+        "pinch-out",
+        "tap-three",
+    ];
+
+    pub fn binding(&self, slot: &str) -> &str {
+        match slot {
+            "swipe-up" => &self.swipe_up,
+            "swipe-down" => &self.swipe_down,
+            "swipe-left" => &self.swipe_left,
+            "swipe-right" => &self.swipe_right,
+            "four-finger-left" => &self.four_finger_left,
+            "four-finger-right" => &self.four_finger_right,
+            "pinch-in" => &self.pinch_in,
+            "pinch-out" => &self.pinch_out,
+            "tap-three" => &self.tap_three,
+            _ => "nothing",
+        }
+    }
+
+    pub fn set_binding(&mut self, slot: &str, action: &str) {
+        let action = action.to_string();
+        match slot {
+            "swipe-up" => self.swipe_up = action,
+            "swipe-down" => self.swipe_down = action,
+            "swipe-left" => self.swipe_left = action,
+            "swipe-right" => self.swipe_right = action,
+            "four-finger-left" => self.four_finger_left = action,
+            "four-finger-right" => self.four_finger_right = action,
+            "pinch-in" => self.pinch_in = action,
+            "pinch-out" => self.pinch_out = action,
+            "tap-three" => self.tap_three = action,
+            _ => {}
+        }
+    }
+}

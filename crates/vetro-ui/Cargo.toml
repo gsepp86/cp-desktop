@@ -1,0 +1,14 @@
+[package]
+name = "vetro-ui"
+description = "Windows 11 style drawing primitives, icons and shell surfaces for Vetro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+vetro-core.workspace = true
+vetro-calendar.workspace = true
+tiny-skia.workspace = true
+fontdue.workspace = true
+chrono.workspace = true
