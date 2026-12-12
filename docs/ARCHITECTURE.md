@@ -10,6 +10,10 @@ vetro-core ──► vetro-calendar ──► vetro-ui ──► vetro-shell
                                             Wayland / X11
 ```
 
+The build is green: `cargo check --workspace --all-targets` and
+`cargo test --workspace` both pass on the CI image (Ubuntu, `libxkbcommon`,
+`libwayland`, `libxcb`).
+
 * **vetro-core** — `config.toml` (serde), design tokens (`theme.rs`), the XDG
   application catalog (`apps.rs`), the gesture recogniser (`gesture.rs`), the
   power ladder (`power.rs`), bilingual strings (`i18n.rs`) and the IPC vocabulary
