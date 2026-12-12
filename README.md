@@ -1,33 +1,48 @@
-<div align="center">
-
-# Vetro
+# CP-Desktop
 
 **Un desktop environment in stile Windows 11 per Linux — Wayland e X11, scritto in Rust.**
 
 ![Desktop](docs/screenshots/desktop.svg)
 
-</div>
+> Il nome del prodotto è **CP-Desktop**: binari `cpdesktop-*`, configurazione in
+> `~/.config/cpdesktop/`. I crate interni si chiamano ancora `vetro-*` (nome di
+> lavoro del prototipo): è un dettaglio del codice, non dell'interfaccia.
 
 ---
 
 ## Italiano
 
-Vetro è un *desktop environment* leggero: un pannello, un menù Start con le app
-divise per categorie (come il whisker menu di XFCE) ma con l'aspetto di Windows
-11, un pannello impostazioni bilingue, un calendario con promemoria e allarmi,
-un salvaschermo e la gestione del risparmio energetico. Tutto in un solo
-processo per il pannello, più piccoli binari che partono solo quando servono.
+CP-Desktop è un *desktop environment* leggero: un pannello, **due** menù Start
+(quello di Windows 11 e una versione minimale in stile whisker), un pannello
+impostazioni bilingue, un calendario con promemoria e allarmi, un salvaschermo e
+la gestione del risparmio energetico.
+
+### Installazione in tre passi
+
+```bash
+tar xzf cpdesktop-*.tar.gz && cd cpdesktop-*/
+sudo ./install.sh            # binari + dipendenze
+exec-once = cpdesktop-panel  # oppure: cpdesktop-panel &
+```
+
+`sudo ./install.sh --with-sway` installa anche **Sway**, il compositor
+consigliato: è il più leggero fra quelli che supportano `wlr-layer-shell`
+(nessun demone grafico, nessun JavaScript, ~1 MB di RAM a riposo), e il pannello
+si aggancia alla sua barra. Con X11 basta un window manager EWMH (xfwm4,
+openbox, i3).
+
+Dettagli in [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Cosa c'è dentro
 
 | Componente | Binario | Cosa fa |
 |---|---|---|
-| Pannello | `vetro-panel` | Barra centrata, icone delle app, tray, orologio, miniature al passaggio del mouse |
-| Menù Start | *(dentro il pannello)* | Ricerca istantanea, app fissate, elenco completo per categorie, spegnimento |
-| Impostazioni | `vetro-settings` | Pannello minimale, 7 sezioni, italiano e inglese |
-| Calendario | `vetro-calendar` | Mese con mappa di intensità, agenda, promemoria, allarmi, aggiunta in linguaggio naturale |
-| Salvaschermo | `vetro-screensaver` | Orologio a schermo intero, si chiude al primo input |
-| Risparmio energetico | `vetro-powerd` | Attenua → schermo spento → blocco → sospensione |
+| Pannello | `cpdesktop-panel` | Barra centrata, icone delle app, striscia dei desktop, orologio, miniature al passaggio |
+| Menù Start | *(dentro il pannello)* | Due stili: griglia Windows 11 oppure minimale con categorie, app e preferite in basso |
+| Impostazioni | `cpdesktop-settings` | 10 sezioni: sistema, aspetto, gesti, dispositivi, suono, schermo, energia, salvaschermo, calendario, informazioni |
+| Calendario | `cpdesktop-calendar` | Mese con mappa di intensità, agenda, promemoria, allarmi, aggiunta in linguaggio naturale |
+| Salvaschermo | `cpdesktop-screensaver` | Orologio a schermo intero, si chiude al primo input |
+| Risparmio energetico | `cpdesktop-powerd` | Attenua → schermo spento → blocco → sospensione |
 
 ### Screenshot
 
@@ -45,158 +60,108 @@ processo per il pannello, più piccoli binari che partono solo quando servono.
 
 > Gli screenshot sono ricostruzioni vettoriali dell'interfaccia disegnata da
 > `vetro-ui`: la stessa geometria, gli stessi colori e gli stessi testi del
-> codice in `crates/vetro-ui`. Servono come riferimento visivo e come guida per
-> chi vuole modificare il tema.
+> codice.
 
-### Compilare
+### Impostazioni
 
-```bash
-sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev
-cargo build --release
-sudo install -Dm755 target/release/vetro-{panel,settings,calendar,screensaver,powerd} /usr/local/bin/
-```
+Tutto quello che serve a un DE, in italiano e inglese (lingua scelta dalla
+sezione Sistema, o da `$LANG`):
 
-Requisiti: Rust 1.79+, `libxkbcommon`. Su Wayland serve un compositor con
-`wlr-layer-shell` (Sway, Hyprland, river, Wayfire) oppure KDE Plasma; su X11
-qualsiasi window manager con EWMH (xfwm4, openbox, i3, KWin).
-
-### Avviare
-
-Sway / Hyprland (`~/.config/sway/config` o `hyprland.conf`):
-
-```text
-exec-once = vetro-panel
-```
-
-X11 (`~/.xinitrc` o autostart del DE):
-
-```sh
-vetro-panel &
-```
-
-Al primo avvio viene creato `~/.config/vetro/config.toml` con tutti i valori
-commentati; il pannello rilegge il file quando cambia, quindi modificarlo a mano
-funziona subito.
+* **Sistema** — posizione e altezza della barra, etichette, orologio, miniature,
+  stile del menù Start, lingua.
+* **Aspetto** — tema chiaro/scuro/automatico, colore principale, trasparenza,
+  angoli, animazioni e loro velocità, **stile icone** (Fluent, Contorno, Pieno).
+* **Gesti** — tre e quattro dita come Windows 11, soglie, associazioni, **angoli
+  attivi** e numero di **desktop virtuali** con la striscia nel pannello.
+* **Dispositivi** — stampanti da CUPS e dispositivi Bluetooth da BlueZ.
+* **Suono** — volume, silenzioso, suoni di sistema, quale mixer pilotare
+  (`wpctl`/`pactl`).
+* **Schermo** — modo attuale, scala dell'interfaccia, barra su ogni monitor.
+* **Energia, Salvaschermo, Calendario, Informazioni**.
 
 ### Il calendario è più veloce di quello di Windows
 
-Non è marketing, è architettura:
-
 * **niente web view** — Windows Calendar è una vista WebView2; qui tutto è
   disegnato in locale;
-* **indice per giorno** — gli eventi sono in un JSON locale e vengono indicizzati
-  in una `BTreeMap<giorno, occorrenze>` quando il file cambia: una query su un
-  mese costa qualche migliaio di confronti, non un parsing;
+* **indice per giorno** — gli eventi sono in un JSON locale indicizzato in una
+  `BTreeMap<giorno, occorrenze>`: una query su un mese costa qualche migliaio di
+  confronti;
 * **aggiunta in una riga** — `domani 15:30 dentista 45m`, `ogni lunedì 9:00
-  standup !!`, `in 3 ore call`, `12 marzo compleanno`, `tra 2 settimane
-  revisione alle 10` … con anteprima del risultato mentre scrivi;
-* **allarmi in un heap** — `AlarmScheduler` sa sempre qual è la prossima scadenza,
-  quindi il demone dorme fino a quel momento invece di controllare ogni secondo;
-  le sveglie perse durante la sospensione vengono recuperate (fino a 3 ore);
-* **promemoria separati dagli eventi** — una nota senza orario resta un
-  promemoria, non occupa uno slot;
-* **mappa di intensità** — nel mese, ogni giorno mostra una barra per evento: si
-  vede a colpo d'occhio dove si è carichi.
-
-Supporta anche l'importazione `.ics` (sottoinsieme: `SUMMARY`, `DTSTART`,
-`RRULE`, `LOCATION`).
+  standup !!`, `in 3 ore call`, `12 marzo compleanno`, con anteprima dal vivo;
+* **allarmi in un heap** — il demone dorme fino alla prossima scadenza e
+  recupera quelle perse durante la sospensione;
+* **promemoria separati** dagli eventi, e **mappa di intensità** nel mese.
 
 ### Risparmio di risorse
 
-Il pannello non fa polling continuo: il timeout del ciclo è un frame (16 ms)
-solo mentre qualcosa si muove, altrimenti 200 ms per il cambio di secondo.
-Niente processi in background quando il salvaschermo è spento, niente web view,
-niente shader: una superficie, un buffer, `tiny-skia` per i pixel e `fontdue` per
-il testo.
-
-### Gesti
-
-Il motore dei gesti (`vetro-core::gesture`) è puro e testato: campioni del
-puntatore in ingresso, gesti in uscita, con le soglie di Windows 11.
-
-* 3 dita su → riquadro attività · giù → mostra desktop · sinistra/destra → cambia app
-* 4 dita sinistra/destra → desktop virtuale successivo/precedente
-* tocco con 3 dita → ricerca
-
-Su X11 il driver libinput consuma i gesti prima che un client li veda, e su
-Wayland solo il compositor li riceve: per questo il pannello accetta un comando
-IPC che chiunque può inviare (uno script che legge `libinput debug-events`, un
-plugin del compositor):
-
-```bash
-echo '{"cmd":"gesture","fingers":3,"direction":"up"}' \
-  | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/vetro/ipc.sock
-```
+Il pannello non fa polling: il timeout del ciclo è un frame (16 ms) solo mentre
+qualcosa si muove, altrimenti 200 ms per il cambio di secondo. Nessun processo
+in background quando il salvaschermo è spento, nessuna web view, nessuno shader:
+una superficie, un buffer, `tiny-skia` per i pixel e `fontdue` per il testo.
 
 ### Comandi IPC
 
 ```bash
-SOCK=$XDG_RUNTIME_DIR/vetro/ipc.sock
+SOCK=$XDG_RUNTIME_DIR/cpdesktop/ipc.sock
 echo '{"cmd":"toggle-start"}'    | socat - $SOCK
 echo '{"cmd":"toggle-calendar"}' | socat - $SOCK
 echo '{"cmd":"open-settings","page":"gestures"}' | socat - $SOCK
-echo '{"cmd":"status"}'          | socat - $SOCK   # JSON con backend, idle, superfici
+echo '{"cmd":"status"}'          | socat - $SOCK
+echo '{"cmd":"gesture","fingers":3,"direction":"up"}' | socat - $SOCK
 ```
 
 ### Stato e limiti noti
 
-Il progetto è una base completa e coerente, non un DE finito:
+Il progetto compila, i test passano e i binari si installano; non è un DE
+finito:
 
 * il backend **Wayland** copre layer-shell, `wl_shm`, puntatore, tastiera e
-  configurazione, ma **non** elenca le finestre (`zwlr_foreign_toplevel_management_v1`)
-  e non legge il tempo di inattività (`ext-idle-notify-v1`): sul pannello Wayland
-  compaiono le app fissate, non le finestre aperte;
-* le miniature su Wayland richiedono un protocollo di cattura
-  (`ext-image-copy-capture` o il portal): su X11 funzionano già con `GetImage`;
-* su X11 senza compositor la barra è opaca (niente mica trasparente);
-* i gesti arrivano solo via IPC (vedi sopra);
+  configurazione, ma **non** elenca le finestre
+  (`zwlr_foreign_toplevel_management_v1`) e non legge il tempo di inattività
+  (`ext-idle-notify-v1`): sul pannello Wayland compaiono le app fissate, non le
+  finestre aperte;
+* le miniature su Wayland richiedono un protocollo di cattura: su X11
+  funzionano già;
+* su X11 senza compositor la barra è opaca;
+* i gesti del touchpad arrivano via IPC (X11 e Wayland li consumano prima);
 * "mostra desktop" usa `_NET_SHOWING_DESKTOP`.
-
-Il codice **non è stato compilato in questa sessione**: il risparmio di tempo
-qui è stato speso nel progetto, non nel build. La CI in
-`.github/workflows/ci.yml` esegue `cargo check`, `cargo test` e la build di
-release: è il primo posto dove guardare.
 
 ---
 
 ## English
 
-Vetro is a lightweight desktop environment for Linux with a Windows 11 look:
-a centred taskbar with hover previews, a start menu with apps grouped by
-category (the XFCE whisker idea), a bilingual settings panel, a calendar with
-reminders and alarms, a screensaver and a power-saving ladder. Written in Rust,
-one process for the panel plus small binaries that start on demand.
+CP-Desktop is a lightweight desktop environment for Linux with a Windows 11
+look: a centred taskbar with hover previews, **two** start menu styles
+(Windows 11 grid, or a minimal whisker menu with categories and a favourites
+strip), a bilingual ten-page settings window, a calendar with reminders and
+alarms, a screensaver and a power-saving ladder.
 
-### Build
+### Install
 
 ```bash
-sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev
+tar xzf cpdesktop-*.tar.gz && cd cpdesktop-*/
+sudo ./install.sh              # binaries and dependencies
+sudo ./install.sh --with-sway  # plus Sway, the recommended compositor
+```
+
+Then `exec-once = cpdesktop-panel` (Sway/Hyprland) or `cpdesktop-panel &` on
+X11. See [docs/INSTALL.md](docs/INSTALL.md).
+
+### Build from source
+
+```bash
+sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev \
+  libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
 cargo build --release
-sudo install -Dm755 target/release/vetro-{panel,settings,calendar,screensaver,powerd} /usr/local/bin/
+sudo ./install.sh
 ```
-
-Requires Rust 1.79+ and `libxkbcommon`. Wayland needs `wlr-layer-shell` (Sway,
-Hyprland, river, Wayfire) or KDE Plasma; X11 needs any EWMH window manager.
-
-### Run
-
-```text
-exec-once = vetro-panel     # sway / hyprland
-```
-
-The first run writes `~/.config/vetro/config.toml` with every knob; the panel
-watches the file and reloads when it changes.
 
 ### Why the calendar is fast
 
-No web view. Events live in a local JSON file and are indexed into a
-`BTreeMap<day, occurrences>` whenever the file changes, so a month query is a
-few thousand comparisons. Quick add understands a sentence
-(`tomorrow 15:30 dentist 45m`, `every monday 9:00 standup !!`) with a live
-preview. Alarms sit in a binary heap, so the daemon sleeps exactly until the
-next one is due and catches up on alarms missed during suspend. Reminders are
-separate from events, and the month grid draws one bar per event as a density
-map.
+No web view. Events live in a local JSON file indexed into a
+`BTreeMap<day, occurrences>`; quick add understands a sentence; alarms sit in a
+binary heap so the daemon sleeps until the next one is due and catches up after
+suspend.
 
 ### Layout
 
@@ -210,7 +175,7 @@ crates/
 ```
 
 Everything above the backends is platform independent and unit tested with
-`cargo test`.
+`cargo test`. The build and the tests are green on CI.
 
 ---
 

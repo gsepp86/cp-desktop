@@ -63,11 +63,11 @@ jobs:
               VERSION="v0.1.0"
             fi
           fi
-          NAME="vetro-${VERSION}-x86_64-linux"
+          NAME="cpdesktop-${VERSION}-x86_64-linux"
           mkdir -p "dist/$NAME"
-          cp target/release/vetro-panel target/release/vetro-settings \
-             target/release/vetro-calendar target/release/vetro-screensaver \
-             target/release/vetro-powerd "dist/$NAME/"
+          cp target/release/cpdesktop-panel target/release/cpdesktop-settings \
+             target/release/cpdesktop-calendar target/release/cpdesktop-screensaver \
+             target/release/cpdesktop-powerd "dist/$NAME/"
           cp README.md "dist/$NAME/"
           cp -r docs "dist/$NAME/"
           tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
@@ -86,15 +86,18 @@ jobs:
 
             **Installazione**
             ```bash
-            tar xzf vetro-*.tar.gz
-            sudo install -Dm755 vetro-*/vetro-{panel,settings,calendar,screensaver,powerd} /usr/local/bin/
+            tar xzf cpdesktop-*.tar.gz
+            cd cpdesktop-*/
+            sudo ./install.sh
+            ```
+            Oppure a mano:
+            ```bash
+            sudo install -Dm755 cpdesktop-{panel,settings,calendar,screensaver,powerd} /usr/local/bin/
             ```
             Richiede `libxkbcommon`. Su Wayland serve un compositor con
-            `wlr-layer-shell` (Sway, Hyprland, river, Wayfire) o KDE Plasma;
-            su X11 un window manager con EWMH.
+            `wlr-layer-shell` (consigliato **Sway**, leggerissimo); su X11 un
+            window manager con EWMH.
 
-            Avvio: `exec-once = vetro-panel` (Sway/Hyprland) oppure
-            `vetro-panel &` in X11.
-
-            Il README contiene configurazione, comandi IPC e i limiti noti
-            (elenco finestre e inattività su Wayland, gesti via IPC).
+            Avvio: `exec-once = cpdesktop-panel` (Sway/Hyprland) oppure
+            `cpdesktop-panel &` in X11. Il README e `docs/INSTALL.md` hanno i
+            passi completi.

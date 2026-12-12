@@ -20,19 +20,19 @@ pub use i18n::{tr, Lang};
 pub use keys::KeyPress;
 pub use theme::{Rgba, Theme};
 
-/// Directory holding Vetro's config, state and runtime files.
+/// Directory holding CP-Desktop's config, state and runtime files.
 pub fn config_dir() -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
-        return std::path::PathBuf::from(dir).join("vetro");
+        return std::path::PathBuf::from(dir).join("cpdesktop");
     }
-    home_dir().join(".config").join("vetro")
+    home_dir().join(".config").join("cpdesktop")
 }
 
 pub fn state_dir() -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os("XDG_STATE_HOME") {
-        return std::path::PathBuf::from(dir).join("vetro");
+        return std::path::PathBuf::from(dir).join("cpdesktop");
     }
-    home_dir().join(".local").join("state").join("vetro")
+    home_dir().join(".local").join("state").join("cpdesktop")
 }
 
 pub fn home_dir() -> std::path::PathBuf {

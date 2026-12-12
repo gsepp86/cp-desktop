@@ -321,7 +321,7 @@ impl Shell {
         if self.saver_child.is_some() {
             return;
         }
-        self.saver_child = self.spawn_sidecar("vetro-screensaver", &["--once", mode]);
+        self.saver_child = self.spawn_sidecar("cpdesktop-screensaver", &["--once", mode]);
     }
 
     fn notify(&self, summary: &str, body: &str) {
@@ -548,7 +548,7 @@ impl Shell {
                 IpcEvent::Ok
             }
             IpcCommand::OpenSettings { page } => {
-                self.spawn_sidecar("vetro-settings", &["--page", &page]);
+                self.spawn_sidecar("cpdesktop-settings", &["--page", &page]);
                 self.close(SurfaceSlot::Start);
                 IpcEvent::Ok
             }
@@ -680,7 +680,7 @@ impl Shell {
             A::Search => self.open_start(),
             A::OpenCalendar => self.toggle_calendar(),
             A::OpenSettings => {
-                self.spawn_sidecar("vetro-settings", &["--page", "system"]);
+                self.spawn_sidecar("cpdesktop-settings", &["--page", "system"]);
                 Ok(())
             }
             A::Lock => {
@@ -893,7 +893,7 @@ impl Shell {
             }
             StartAction::NewInstance(_) => {}
             StartAction::OpenSettings => {
-                self.spawn_sidecar("vetro-settings", &["--page", "system"]);
+                self.spawn_sidecar("cpdesktop-settings", &["--page", "system"]);
                 self.close(SurfaceSlot::Start);
             }
             StartAction::OpenCalendar => {

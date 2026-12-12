@@ -121,8 +121,8 @@ pub enum SettingChange {
 /// uid appended so two users on one box never collide.
 pub fn socket_path() -> PathBuf {
     let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("vetro"),
-        None => PathBuf::from(format!("/tmp/vetro-{}", uid())),
+        Some(dir) => PathBuf::from(dir).join("cpdesktop"),
+        None => PathBuf::from(format!("/tmp/cpdesktop-{}", uid())),
     };
     dir.join("ipc.sock")
 }

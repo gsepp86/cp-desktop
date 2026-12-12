@@ -167,10 +167,10 @@ impl Platform for WaylandPlatform {
             SurfaceKind::Window => zwlr_layer_shell_v1::Layer::Top,
         };
         let namespace = match spec.kind {
-            SurfaceKind::Panel => "vetro-panel",
-            SurfaceKind::Window => "vetro-window",
-            SurfaceKind::Flyout => "vetro-flyout",
-            SurfaceKind::Overlay => "vetro-overlay",
+            SurfaceKind::Panel => "cpdesktop-panel",
+            SurfaceKind::Window => "cpdesktop-window",
+            SurfaceKind::Flyout => "cpdesktop-flyout",
+            SurfaceKind::Overlay => "cpdesktop-overlay",
         };
         let layer_surface = self.state.layer_shell.get_layer_surface(
             &window,

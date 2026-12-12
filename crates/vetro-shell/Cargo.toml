@@ -24,21 +24,21 @@ wayland-protocols.workspace = true
 wayland-protocols-wlr.workspace = true
 
 [[bin]]
-name = "vetro-panel"
-path = "src/bin/vetro-panel.rs"
+name = "cpdesktop-panel"
+path = "src/bin/cpdesktop-panel.rs"
 
 [[bin]]
-name = "vetro-settings"
-path = "src/bin/vetro-settings.rs"
+name = "cpdesktop-settings"
+path = "src/bin/cpdesktop-settings.rs"
 
 [[bin]]
-name = "vetro-calendar"
-path = "src/bin/vetro-calendar.rs"
+name = "cpdesktop-calendar"
+path = "src/bin/cpdesktop-calendar.rs"
 
 [[bin]]
-name = "vetro-screensaver"
-path = "src/bin/vetro-screensaver.rs"
+name = "cpdesktop-screensaver"
+path = "src/bin/cpdesktop-screensaver.rs"
 
 [[bin]]
-name = "vetro-powerd"
-path = "src/bin/vetro-powerd.rs"
+name = "cpdesktop-powerd"
+path = "src/bin/cpdesktop-powerd.rs"
