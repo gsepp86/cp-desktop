@@ -6,7 +6,7 @@
 use chrono::Timelike;
 use std::time::{Duration, Instant};
 use vetro_core::config::{Config, ScreensaverStyle};
-use vetro_core::ipc::{send_detached, Command, SettingChange};
+use vetro_core::ipc::{send_detached, Command};
 use vetro_core::theme::Theme;
 use vetro_shell::platform::{self, Platform, PlatformEvent, SurfaceSpec};
 use vetro_ui::settings_view::{self, SettingsEvent, SettingsPage, SettingsState};
@@ -125,6 +125,9 @@ fn page_title(page: SettingsPage) -> &'static str {
         SettingsPage::System => "System",
         SettingsPage::Personalization => "Appearance",
         SettingsPage::Gestures => "Gestures",
+        SettingsPage::Devices => "Devices",
+        SettingsPage::Sound => "Sound",
+        SettingsPage::Display => "Display",
         SettingsPage::Power => "Power",
         SettingsPage::Screensaver => "Screensaver",
         SettingsPage::Calendar => "Calendar",
