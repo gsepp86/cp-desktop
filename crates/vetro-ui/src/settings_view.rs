@@ -10,7 +10,9 @@
 use crate::canvas::Rect;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Cursor, Ui};
-use vetro_core::config::{Config, PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode};
+use vetro_core::config::{
+    Config, IconStyle, PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode,
+};
 use vetro_core::i18n::{tr, Lang};
 use vetro_core::ipc::SettingChange;
 use vetro_core::theme::Rgba;
@@ -20,6 +22,9 @@ pub enum SettingsPage {
     System,
     Personalization,
     Gestures,
+    Devices,
+    Sound,
+    Display,
     Power,
     Screensaver,
     Calendar,
@@ -27,10 +32,13 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 7] = [
+    pub const ALL: [SettingsPage; 10] = [
         SettingsPage::System,
         SettingsPage::Personalization,
         SettingsPage::Gestures,
+        SettingsPage::Devices,
+        SettingsPage::Sound,
+        SettingsPage::Display,
         SettingsPage::Power,
         SettingsPage::Screensaver,
         SettingsPage::Calendar,
@@ -42,6 +50,9 @@ impl SettingsPage {
             SettingsPage::System => "nav.system",
             SettingsPage::Personalization => "nav.personalization",
             SettingsPage::Gestures => "nav.gestures",
+            SettingsPage::Devices => "nav.devices",
+            SettingsPage::Sound => "nav.sound",
+            SettingsPage::Display => "nav.display",
             SettingsPage::Power => "nav.power",
             SettingsPage::Screensaver => "nav.screensaver",
             SettingsPage::Calendar => "nav.calendar",
@@ -54,6 +65,9 @@ impl SettingsPage {
             SettingsPage::System => Icon::Monitor,
             SettingsPage::Personalization => Icon::Sun,
             SettingsPage::Gestures => Icon::Grid,
+            SettingsPage::Devices => Icon::Bluetooth,
+            SettingsPage::Sound => Icon::Volume,
+            SettingsPage::Display => Icon::Monitor,
             SettingsPage::Power => Icon::Battery(0.8),
             SettingsPage::Screensaver => Icon::Clock,
             SettingsPage::Calendar => Icon::Calendar,
@@ -66,6 +80,9 @@ impl SettingsPage {
             SettingsPage::System => "system",
             SettingsPage::Personalization => "personalization",
             SettingsPage::Gestures => "gestures",
+            SettingsPage::Devices => "devices",
+            SettingsPage::Sound => "sound",
+            SettingsPage::Display => "display",
             SettingsPage::Power => "power",
             SettingsPage::Screensaver => "screensaver",
             SettingsPage::Calendar => "calendar",
@@ -86,6 +103,12 @@ pub struct SettingsState {
     pub page: SettingsPage,
     pub scroll: u32,
     pub lang: Lang,
+   /// Devices page: printers and Bluetooth devices, refreshed on demand.
+    pub printers: Vec<String>,
+    pub bluetooth_devices: Vec<String>,
+    pub devices_loaded: bool,
+    /// Display page: the mode the session reports.
+    pub current_mode: String,
 }
 
 impl SettingsState {
@@ -94,13 +117,28 @@ impl SettingsState {
             page,
             scroll: 0,
             lang,
+            printers: Vec::new(),
+            bluetooth_devices: Vec::new(),
+            devices_loaded: false,
+            current_mode: String::new(),
         }
+    }
+
+    /// Ask CUPS, BlueZ and the session about the current hardware. Each lookup
+    /// is a short command, run only when the page is opened or refreshed.
+    pub fn refresh_devices(&mut self) {
+        self.printers = list_printers();
+        self.bluetooth_devices = list_bluetooth();
+        self.current_mode = current_mode();
+        self.devices_loaded = true;
     }
 }
 
 pub enum SettingsEvent {
     Change(SettingChange),
     Close,
+    /// Devices page asked for a refresh; the window calls `refresh_devices`.
+    RefreshDevices,
 }
 
 const ACCENTS: [&str; 6] = ["#4cc2ff", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#ec4899"];
@@ -128,6 +166,12 @@ enum RowKind {
     },
     Accents(String),
     Language,
+    /// A read-only line with a button on the right.
+    Info {
+        label: String,
+        value: String,
+        action: Option<(&'static str, u64)>,
+    },
     Note(String),
 }
 
@@ -195,6 +239,96 @@ fn note(text: String) -> RowDef {
     }
 }
 
+fn info(label: String, value: String) -> RowDef {
+    RowDef {
+        kind: RowKind::Info {
+            label,
+            value,
+            action: None,
+        },
+    }
+}
+
+/// Printers known to CUPS.
+fn list_printers() -> Vec<String> {
+    match std::process::Command::new("lpstat").arg("-a").output() {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let name = line.split_whitespace().next()?;
+                if name.is_empty() {
+                    None
+                } else {
+                    Some(name.to_string())
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Paired Bluetooth devices, with the adapter state.
+fn list_bluetooth() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(output) = std::process::Command::new("bluetoothctl").arg("show").output() {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let line = line.trim();
+                if let Some(powered) = line.strip_prefix("Powered:") {
+                    out.push(format!("adapter:{}", powered.trim()));
+                }
+            }
+        }
+    }
+    if let Ok(output) = std::process::Command::new("bluetoothctl")
+        .args(["devices", "Paired"])
+        .output()
+    {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                // "Device AA:BB:CC:DD:EE:FF Name"
+                let mut parts = line.splitn(3, ' ');
+                let _ = parts.next();
+                let _ = parts.next();
+                if let Some(name) = parts.next() {
+                    out.push(name.trim().to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The mode the session is running at, from xrandr or wlr-randr.
+fn current_mode() -> String {
+    if let Ok(output) = std::process::Command::new("xrandr").arg("--current").output() {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                if let Some((_, rest)) = line.split_once(' ') {
+                    if rest.contains('*') {
+                        if let Some(mode) = rest.split_whitespace().next() {
+                            return mode.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(output) = std::process::Command::new("wlr-randr").output() {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let line = line.trim();
+                if line.contains("current") {
+                    if let Some(mode) = line.split_whitespace().next() {
+                        return mode.to_string();
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 fn duration(lang: Lang, seconds: u64) -> String {
     if seconds == 0 {
         return tr(lang, "power.never").to_string();
@@ -214,7 +348,36 @@ fn duration(lang: Lang, seconds: u64) -> String {
     }
 }
 
-fn rows_for(page: SettingsPage, cfg: &Config, lang: Lang) -> Vec<RowDef> {
+/// The i18n key for a gesture action, so corners and gestures read the same.
+fn action_key(action: vetro_core::GestureAction) -> &'static str {
+    match action.id() {
+        "task-view" => "action.task-view",
+        "show-desktop" => "action.show-desktop",
+        "switch-app-next" => "action.switch-app-next",
+        "switch-app-prev" => "action.switch-app-prev",
+        "switch-desktop-next" => "action.switch-desktop-next",
+        "switch-desktop-prev" => "action.switch-desktop-prev",
+        "start-menu" => "action.start-menu",
+        "search" => "action.search",
+        "widgets" => "action.widgets",
+        "calendar" => "action.calendar",
+        "settings" => "action.settings",
+        "lock" => "action.lock",
+        "screensaver" => "action.screensaver",
+        _ => "action.nothing",
+    }
+}
+
+/// Rows for a page: rebuilt every frame from the live config.
+fn rows_for(
+    page: SettingsPage,
+    cfg: &Config,
+    lang: Lang,
+    state: &SettingsState,
+) -> Vec<RowDef> {
+    let printers = &state.printers;
+    let bluetooth_devices = &state.bluetooth_devices;
+    let current_mode = &state.current_mode;
     let mut rows = Vec::new();
     match page {
         SettingsPage::System => {
@@ -316,6 +479,24 @@ fn rows_for(page: SettingsPage, cfg: &Config, lang: Lang) -> Vec<RowDef> {
                     cfg.theme.accent.clone()
                 }),
             });
+            rows.push(choice(
+                "appearance.icons",
+                "appearance.icons.hint",
+                tr(
+                    lang,
+                    match cfg.theme.icons {
+                        IconStyle::Fluent => "icons.fluent",
+                        IconStyle::Outline => "icons.outline",
+                        IconStyle::Filled => "icons.filled",
+                    },
+                )
+                .to_string(),
+                SettingChange::IconStyle(match cfg.theme.icons {
+                    IconStyle::Fluent => IconStyle::Outline,
+                    IconStyle::Outline => IconStyle::Filled,
+                    IconStyle::Filled => IconStyle::Fluent,
+                }),
+            ));
             rows.push(slider(
                 "appearance.transparency",
                 cfg.theme.transparency / 0.9,
@@ -343,8 +524,7 @@ fn rows_for(page: SettingsPage, cfg: &Config, lang: Lang) -> Vec<RowDef> {
             ));
         }
         SettingsPage::Gestures => {
-            rows.push(section("nav.gestures"));
-            rows.push(toggle(
+            rows.push(section("nav.gestures"));            rows.push(toggle(
                 "gestures.enabled",
                 "gestures.enabled.hint",
                 cfg.gestures.enabled,
@@ -404,6 +584,146 @@ fn rows_for(page: SettingsPage, cfg: &Config, lang: Lang) -> Vec<RowDef> {
                 ));
             }
             rows.push(note(tr(lang, "gestures.limits").to_string()));
+            rows.push(section("corner.enabled"));
+            rows.push(toggle(
+                "corner.enabled",
+                "corner.enabled.hint",
+                cfg.panel.hot_corners,
+                SettingChange::HotCorners(!cfg.panel.hot_corners),
+            ));
+            for (corner, label, current) in [
+                ("top-left", "corner.top-left", &cfg.panel.corner_top_left),
+                ("top-right", "corner.top-right", &cfg.panel.corner_top_right),
+                (
+                    "bottom-left",
+                    "corner.bottom-left",
+                    &cfg.panel.corner_bottom_left,
+                ),
+                (
+                    "bottom-right",
+                    "corner.bottom-right",
+                    &cfg.panel.corner_bottom_right,
+                ),
+            ] {
+                let action = vetro_core::GestureAction::from_id(current);
+                rows.push(choice(
+                    label,
+                    "corner.enabled.hint",
+                    tr(lang, action_key(action)).to_string(),
+                    SettingChange::CornerAction {
+                        corner: corner.to_string(),
+                        action: next_action(action).id().to_string(),
+                    },
+                ));
+            }
+            rows.push(section("corner.workspaces"));
+            rows.push(slider(
+                "corner.workspaces",
+                (cfg.panel.workspaces.saturating_sub(1)) as f32 / 15.0,
+                format!("{}", cfg.panel.workspaces),
+                |v| SettingChange::Workspaces((1.0 + v * 15.0).round() as u8),
+            ));
+            rows.push(toggle(
+                "corner.show-workspaces",
+                "corner.workspaces.hint",
+                cfg.panel.show_workspaces,
+                SettingChange::ShowWorkspaces(!cfg.panel.show_workspaces),
+            ));
+        }
+        SettingsPage::Devices => {
+            rows.push(section("dev.printers"));
+            if printers.is_empty() {
+                rows.push(note(tr(lang, "dev.no-printers").to_string()));
+            } else {
+                for printer in printers.iter().take(6) {
+                    rows.push(info(printer.clone(), String::new()));
+                }
+            }
+            rows.push(section("dev.bluetooth"));
+            if bluetooth_devices.is_empty() {
+                rows.push(note(tr(lang, "dev.bluetooth-off").to_string()));
+            } else {
+                for device in bluetooth_devices.iter().take(8) {
+                    rows.push(info(device.clone(), String::new()));
+                }
+            }
+            rows.push(note(tr(lang, "dev.printers.hint").to_string()));
+        }
+        SettingsPage::Sound => {
+            rows.push(section("nav.sound"));
+            rows.push(slider(
+                "sound.volume",
+                cfg.sound.volume,
+                format!("{:.0}%", cfg.sound.volume * 100.0),
+                |v| SettingChange::Volume(v),
+            ));
+            rows.push(toggle(
+                "sound.muted",
+                "sound.muted.hint",
+                cfg.sound.muted,
+                SettingChange::Muted(!cfg.sound.muted),
+            ));
+            rows.push(toggle(
+                "sound.system",
+                "sound.system.hint",
+                cfg.sound.system_sounds,
+                SettingChange::SystemSounds(!cfg.sound.system_sounds),
+            ));
+            rows.push(choice(
+                "sound.mixer",
+                "sound.mixer.hint",
+                if cfg.sound.mixer.is_empty() {
+                    tr(lang, "sound.auto").to_string()
+                } else {
+                    cfg.sound.mixer.clone()
+                },
+                SettingChange::Mixer(match cfg.sound.mixer.as_str() {
+                    "" => "wpctl".into(),
+                    "wpctl" => "pactl".into(),
+                    _ => String::new(),
+                }),
+            ));
+        }
+        SettingsPage::Display => {
+            rows.push(section("nav.display"));
+            rows.push(info(
+                tr(lang, "display.current").to_string(),
+                if current_mode.is_empty() {
+                    "—".to_string()
+                } else {
+                    current_mode.to_string()
+                },
+            ));
+            rows.push(choice(
+                "display.scale",
+                "display.scale.hint",
+                if cfg.display.scale <= 0.0 {
+                    tr(lang, "sound.auto").to_string()
+                } else {
+                    format!("{:.2}×", cfg.display.scale)
+                },
+                SettingChange::DisplayScale(match cfg.display.scale {
+                    s if s <= 0.0 => 1.0,
+                    s if s < 1.5 => 1.5,
+                    s if s < 2.0 => 2.0,
+                    _ => 0.0,
+                }),
+            ));
+            rows.push(toggle(
+                "display.all",
+                "display.all.hint",
+                cfg.display.show_on_all_monitors,
+                SettingChange::DisplayMode(if cfg.display.show_on_all_monitors {
+                    "primary".into()
+                } else {
+                    "all".into()
+                }),
+            ));
+            rows.push(note(format!(
+                "{}: {}",
+                tr(lang, "display.resolution"),
+                tr(lang, "display.resolution.hint")
+            )));
         }
         SettingsPage::Power => {
             rows.push(section("nav.power"));
@@ -530,12 +850,21 @@ fn rows_for(page: SettingsPage, cfg: &Config, lang: Lang) -> Vec<RowDef> {
                 }
             )));
             rows.push(note(tr(lang, "about.resources").to_string()));
+            rows.push(note(format!(
+                "{}: {}",
+                tr(lang, "about.font"),
+                ui_font_name()
+            )));
         }
     }
-    let _ = Rgba::WHITE;
-    let _ = icons::Icon::Pin;
-    let _ = widgets::fade;
     rows
+}
+
+/// The font the canvas actually loaded, for the About page.
+fn ui_font_name() -> String {
+    vetro_core::fonts::discover("")
+        .map(|pick| pick.family)
+        .unwrap_or_else(|| "DejaVu Sans".into())
 }
 
 fn next_action(current: vetro_core::GestureAction) -> vetro_core::GestureAction {
@@ -637,7 +966,7 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
     }
 
     let list = Rect::new(content_x, 48.0, content_w, bounds.h - 56.0);
-    let rows = rows_for(state.page, cfg, lang);
+    let rows = rows_for(state.page, cfg, lang, state);
     let visible = (list.h / ROW) as u32;
     let max_scroll = (rows.len() as u32).saturating_sub(visible);
     if state.scroll > max_scroll {
@@ -668,6 +997,37 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
                     11.0,
                     theme.text_disabled,
                 );
+            }
+            RowKind::Info {
+                label,
+                value,
+                action,
+            } => {
+                let label_shown = ui.canvas.ellipsize(label, 12.0, rect.w * 0.6);
+                ui.canvas.text_in(
+                    Rect::new(rect.x, rect.y + 3.0, rect.w * 0.62, 20.0),
+                    &label_shown,
+                    12.0,
+                    theme.text,
+                );
+                if !value.is_empty() {
+                    let value_shown = ui.canvas.ellipsize(value, 11.0, rect.w * 0.3);
+                    ui.canvas.text_right(
+                        Rect::new(rect.x, rect.y + 3.0, rect.w - 4.0, 20.0),
+                        &value_shown,
+                        11.0,
+                        theme.text_secondary,
+                    );
+                }
+                if let Some((label, id)) = action {
+                    let button = Rect::new(rect.right() - 130.0, rect.center_y() - 12.0, 124.0, 24.0);
+                    if ui.is_hovered(*id) {
+                        ui.canvas.fill_round(button, 5.0, theme.surface_hover);
+                    }
+                    ui.canvas.stroke_round(button, 5.0, 1.0, theme.stroke_strong);
+                    ui.canvas.text_centered(button, label, 11.0, theme.text);
+                    ui.hit(*id, button, Cursor::Pointer);
+                }
             }
             RowKind::Toggle {
                 label,

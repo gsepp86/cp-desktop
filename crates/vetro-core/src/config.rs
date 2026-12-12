@@ -14,6 +14,55 @@ pub struct Config {
     pub power: PowerSettings,
     pub screensaver: ScreensaverSettings,
     pub calendar: CalendarSettings,
+    pub sound: SoundSettings,
+    pub display: DisplaySettings,
+}
+
+/// Sound: the mixer the panel's volume button drives, and whether the shell
+/// plays feedback sounds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundSettings {
+    /// 0..1, mirrored to the system mixer on change.
+    pub volume: f32,
+    pub muted: bool,
+    /// Play the freedesktop sound theme for notifications and alarms.
+    pub system_sounds: bool,
+    /// `wpctl` (PipeWire), `pactl` (PulseAudio) or empty to detect.
+    pub mixer: String,
+}
+
+impl Default for SoundSettings {
+    fn default() -> Self {
+        Self {
+            volume: 0.6,
+            muted: false,
+            system_sounds: true,
+            mixer: String::new(),
+        }
+    }
+}
+
+/// Display: the shell cannot change the mode itself (that belongs to the
+/// compositor), but it keeps the preference and tells the user the command.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplaySettings {
+    /// UI scale; 0 = detect.
+    pub scale: f32,
+    /// Preferred mode, e.g. `1920x1080@60`. Empty = whatever is current.
+    pub mode: String,
+    pub show_on_all_monitors: bool,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            scale: 0.0,
+            mode: String::new(),
+            show_on_all_monitors: true,
+        }
+    }
 }
 
 impl Default for Config {
@@ -26,6 +75,8 @@ impl Default for Config {
             power: PowerSettings::default(),
             screensaver: ScreensaverSettings::default(),
             calendar: CalendarSettings::default(),
+            sound: SoundSettings::default(),
+            display: DisplaySettings::default(),
         }
     }
 }
@@ -52,6 +103,8 @@ pub struct ThemeSettings {
     pub corner_radius: f32,
     /// Font family substring, e.g. `Inter`. Empty = auto-detect.
     pub font: String,
+    /// Glyph style for the panel and the menus.
+    pub icons: IconStyle,
 }
 
 impl Default for ThemeSettings {
@@ -64,6 +117,7 @@ impl Default for ThemeSettings {
             animation_speed: 1.0,
             corner_radius: 8.0,
             font: String::new(),
+            icons: IconStyle::Fluent,
         }
     }
 }
@@ -87,6 +141,16 @@ pub enum StartMenuStyle {
     Whisker,
 }
 
+/// How the shell draws its glyphs. `Fluent` is the Windows 11 look, `Outline`
+/// is thinner and lighter (cheaper on a busy compositor), `Filled` is bold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IconStyle {
+    Fluent,
+    Outline,
+    Filled,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelSettings {
@@ -94,6 +158,18 @@ pub struct PanelSettings {
     pub icon_size: f32,
     pub position: PanelPosition,
     pub start_menu: StartMenuStyle,
+    /// Hot corners: pointer resting in a corner triggers an action.
+    pub hot_corners: bool,
+    pub corner_top_left: String,
+    pub corner_top_right: String,
+    pub corner_bottom_left: String,
+    pub corner_bottom_right: String,
+    /// How long the pointer has to rest in a corner, in milliseconds.
+    pub corner_delay_ms: u64,
+    /// Number of virtual desktops the panel offers a switcher for.
+    pub workspaces: u8,
+    /// Show the workspace strip next to the start button.
+    pub show_workspaces: bool,
     pub show_labels: bool,
     pub pinned: Vec<String>,
     pub clock_24h: bool,
@@ -120,6 +196,14 @@ impl Default for PanelSettings {
             icon_size: 24.0,
             position: PanelPosition::Bottom,
             start_menu: StartMenuStyle::Windows,
+            hot_corners: false,
+            corner_top_left: "task-view".into(),
+            corner_top_right: "show-desktop".into(),
+            corner_bottom_left: "start-menu".into(),
+            corner_bottom_right: "calendar".into(),
+            corner_delay_ms: 350,
+            workspaces: 4,
+            show_workspaces: true,
             show_labels: false,
             pinned: vec![
                 "firefox.desktop".into(),
@@ -343,6 +427,22 @@ impl Config {
             S::AnimationSpeed(v) => self.theme.animation_speed = v.clamp(0.25, 3.0),
             S::PanelPosition(p) => self.panel.position = *p,
             S::StartMenuStyle(style) => self.panel.start_menu = *style,
+            S::HotCorners(on) => self.panel.hot_corners = *on,
+            S::CornerAction { corner, action } => match corner.as_str() {
+                "top-left" => self.panel.corner_top_left = action.clone(),
+                "top-right" => self.panel.corner_top_right = action.clone(),
+                "bottom-left" => self.panel.corner_bottom_left = action.clone(),
+                _ => self.panel.corner_bottom_right = action.clone(),
+            },
+            S::Workspaces(count) => self.panel.workspaces = (*count).clamp(1, 16),
+            S::ShowWorkspaces(on) => self.panel.show_workspaces = *on,
+            S::IconStyle(style) => self.theme.icons = *style,
+            S::Volume(value) => self.sound.volume = value.clamp(0.0, 1.0),
+            S::Muted(on) => self.sound.muted = *on,
+            S::SystemSounds(on) => self.sound.system_sounds = *on,
+            S::Mixer(name) => self.sound.mixer = name.clone(),
+            S::DisplayScale(value) => self.display.scale = value.clamp(0.0, 4.0),
+            S::DisplayMode(mode) => self.display.mode = mode.clone(),
             S::PanelHeight(v) => self.panel.height = v.clamp(36.0, 96.0),
             S::PanelLabels(on) => self.panel.show_labels = *on,
             S::Clock24h(on) => self.panel.clock_24h = *on,

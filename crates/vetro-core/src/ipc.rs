@@ -1,7 +1,9 @@
 //! IPC between the panel, the settings window, the calendar and the power
 //! daemon. One line of JSON per message over a Unix socket in `XDG_RUNTIME_DIR`.
 
-use crate::config::{PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode};
+use crate::config::{
+    IconStyle, PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -71,6 +73,21 @@ pub enum SettingChange {
     AnimationSpeed(f32),
     PanelPosition(PanelPosition),
     StartMenuStyle(StartMenuStyle),
+    HotCorners(bool),
+    #[serde(rename_all = "kebab-case")]
+    CornerAction {
+        corner: String,
+        action: String,
+    },
+    Workspaces(u8),
+    ShowWorkspaces(bool),
+    IconStyle(IconStyle),
+    Volume(f32),
+    Muted(bool),
+    SystemSounds(bool),
+    Mixer(String),
+    DisplayScale(f32),
+    DisplayMode(String),
     PanelHeight(f32),
     PanelLabels(bool),
     Clock24h(bool),
