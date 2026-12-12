@@ -8,13 +8,12 @@
 //! Two buffers per surface are kept and reused; a frame that finds both busy is
 //! skipped, which is what every Wayland client does.
 
-use crate::platform::{Anchor, Platform, PlatformEvent, SurfaceKind, SurfaceSpec, WindowInfo};
-use crate::SurfaceId;
+use crate::platform::{Anchor, Platform, PlatformEvent, SurfaceId, SurfaceKind, SurfaceSpec, WindowInfo};
 use std::collections::HashMap;
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::time::Duration;
 use tiny_skia::Pixmap;
-use vetro_core::keys::{XkbMapper, KeyPress};
+use vetro_core::keys::XkbMapper;
 use vetro_ui::Canvas;
 use wayland_client::globals::{registry_queue_init, GlobalList, GlobalListContents};
 use wayland_client::protocol::{

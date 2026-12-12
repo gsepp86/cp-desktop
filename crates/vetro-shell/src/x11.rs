@@ -8,8 +8,7 @@
 //! consumes three- and four-finger swipes before a client can see them, so the
 //! shell takes gestures over IPC instead (see `Command::Gesture`).
 
-use crate::platform::{Anchor, Platform, PlatformEvent, SurfaceKind, SurfaceSpec, WindowInfo};
-use crate::SurfaceId;
+use crate::platform::{Anchor, Platform, PlatformEvent, SurfaceId, SurfaceKind, SurfaceSpec, WindowInfo};
 use std::collections::HashMap;
 use std::os::unix::io::AsRawFd;
 use std::time::{Duration, Instant};
@@ -20,8 +19,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::screensaver::ConnectionExt as ScreenSaverExt;
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt,
-    CreateGCAux, CreateWindowAux, EventMask, Gcontext, ImageFormat, PropMode, Window,
-    WindowClass,
+    CreateGCAux, CreateWindowAux, EventMask, Gcontext, ImageFormat, KeyButMask, PropMode,
+    Window, WindowClass,
 };
 use x11rb::protocol::Event as XEvent;
 use x11rb::rust_connection::RustConnection;
@@ -475,7 +474,7 @@ impl Platform for X11Platform {
         }
 
         let row_bytes = width as usize * 4;
-        let max_request = self.conn.setup().maximum_request_bytes as usize;
+        let max_request = self.conn.maximum_request_bytes() as usize;
         let rows_per_band = ((max_request.saturating_sub(2048)) / row_bytes.max(1)).max(1);
         let mut row_start = 0usize;
         while row_start < height as usize {
@@ -732,9 +731,9 @@ impl X11Platform {
                 let Some(id) = self.surface_for_window(ev.event) else {
                     return;
                 };
-                self.shifted = ev.state & 1 != 0;
-                self.ctrl = ev.state & 4 != 0;
-                self.alt = ev.state & 8 != 0;
+                self.shifted = ev.state.contains(KeyButMask::SHIFT);
+                self.ctrl = ev.state.contains(KeyButMask::CONTROL);
+                self.alt = ev.state.contains(KeyButMask::MOD1);
                 let (keysym, text) = self.keysym_for(ev.detail);
                 out.push(PlatformEvent::Key {
                     id: SurfaceId(id),

@@ -11,3 +11,6 @@ pub mod wayland;
 
 pub use app::Shell;
 pub use platform::{SurfaceId, SurfaceKind, SurfaceSpec};
+
+/// Keep the old spelling working for the binaries that import `app` directly.
+pub use app as shell_app;

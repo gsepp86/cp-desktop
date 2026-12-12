@@ -6,8 +6,7 @@
 //! resource story of the panel.
 
 use crate::ipc_server::IpcServer;
-use crate::platform::{self, Platform, PlatformEvent, SurfaceKind, SurfaceSpec};
-use crate::SurfaceId;
+use crate::platform::{self, Platform, PlatformEvent, SurfaceKind, SurfaceSpec, SurfaceId};
 use chrono::{Datelike, Local, NaiveDateTime, Timelike};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant, SystemTime};

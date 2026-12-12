@@ -4,11 +4,14 @@
 //! backends only create surfaces, hand over input events and (where the protocol
 //! allows it) describe the open windows.
 
-use crate::SurfaceId;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 use vetro_core::KeyPress;
 use vetro_ui::Canvas;
+
+/// Handle for a surface the backend created; the shell never sees a window id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SurfaceId(pub u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceKind {

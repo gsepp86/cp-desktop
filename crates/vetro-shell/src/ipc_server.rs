@@ -1,7 +1,7 @@
 //! The control socket: `vetro-open start`, a hotkey daemon, the settings window
 //! and the power daemon all talk to the panel through one line of JSON.
 
-use crate::SurfaceId;
+use crate::platform::SurfaceId;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
