@@ -86,7 +86,7 @@ pub struct PanelLayout {
     pub show_desktop: Rect,
 }
 
-pub fn layout(width: f32, height: f32, state: &PanelState, cfg: &Config) -> PanelLayout {
+pub fn layout(width: f32, height: f32, state: &PanelState, _cfg: &Config) -> PanelLayout {
     let panel = Rect::new(0.0, 0.0, width, height);
     let button = 40.0_f32.min(height - 6.0);
     let gap = 4.0;
@@ -481,7 +481,6 @@ pub fn icon_pixmap(icon: &str) -> Option<tiny_skia::Pixmap> {
 pub fn letter_tile(ui: &mut Ui, rect: Rect, letter: char) {
     let theme = ui.theme.clone();
     ui.canvas.fill_round(rect, 6.0, theme.accent.fade(0.85));
-    let mut buffer = [0u8; 4];
-    let text = letter.to_uppercase().encode_utf8(&mut buffer).to_string();
+    let text = letter.to_uppercase().to_string();
     ui.canvas.text_centered(rect, &text, rect.h * 0.5, theme.on_accent);
 }

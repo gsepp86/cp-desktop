@@ -711,7 +711,7 @@ fn rounded_path(rect: SkRect, radius: f32) -> Path {
     let mut builder = PathBuilder::new();
     if r <= 0.01 {
         builder.push_rect(rect);
-        return builder.finish().unwrap_or_default();
+        return builder.finish().expect("vetro: empty rectangle path");
     }
     let (l, t, rt, b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
     // 0.5523 is the circular-arc magic number for cubic curves.
@@ -726,7 +726,7 @@ fn rounded_path(rect: SkRect, radius: f32) -> Path {
     builder.line_to(l, t + r);
     builder.cubic_to(l, t + r - k, l + r - k, t, l + r, t);
     builder.close();
-    builder.finish().unwrap_or_default()
+    builder.finish().expect("vetro: empty rounded path")
 }
 
 /// Signed-distance coverage for a rounded rectangle, 1px of anti-aliasing.
