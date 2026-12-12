@@ -75,7 +75,7 @@ impl XkbMapper {
         let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
         let keymap = xkb::Keymap::new_from_string(
             &context,
-            text,
+            text.to_string(),
             xkb::KEYMAP_FORMAT_TEXT_V1,
             xkb::COMPILE_NO_FLAGS,
         )?;
@@ -96,7 +96,7 @@ impl XkbMapper {
             xkb::KeyDirection::Up
         };
         self.state.update_key(code, direction);
-        let keysym: u32 = self.state.key_get_one_sym(code);
+        let keysym: u32 = self.state.key_get_one_sym(code).into();
         let text = if pressed {
             self.state
                 .key_get_utf8(code)
