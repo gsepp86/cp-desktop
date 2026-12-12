@@ -75,12 +75,25 @@ pub enum PanelPosition {
     Top,
 }
 
+/// How the start menu is laid out. Both open attached to the bar; only the
+/// contents differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartMenuStyle {
+    /// Pinned grid, recommended list, search on top — the Windows 11 look.
+    Windows,
+    /// Two columns: categories on the left, apps on the right, favourites in a
+    /// strip at the bottom. The whisker menu, made minimal.
+    Whisker,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelSettings {
     pub height: f32,
     pub icon_size: f32,
     pub position: PanelPosition,
+    pub start_menu: StartMenuStyle,
     pub show_labels: bool,
     pub pinned: Vec<String>,
     pub clock_24h: bool,
@@ -106,6 +119,7 @@ impl Default for PanelSettings {
             height: 48.0,
             icon_size: 24.0,
             position: PanelPosition::Bottom,
+            start_menu: StartMenuStyle::Windows,
             show_labels: false,
             pinned: vec![
                 "firefox.desktop".into(),
@@ -328,6 +342,7 @@ impl Config {
             S::Animations(on) => self.theme.animations = *on,
             S::AnimationSpeed(v) => self.theme.animation_speed = v.clamp(0.25, 3.0),
             S::PanelPosition(p) => self.panel.position = *p,
+            S::StartMenuStyle(style) => self.panel.start_menu = *style,
             S::PanelHeight(v) => self.panel.height = v.clamp(36.0, 96.0),
             S::PanelLabels(on) => self.panel.show_labels = *on,
             S::Clock24h(on) => self.panel.clock_24h = *on,

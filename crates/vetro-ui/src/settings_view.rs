@@ -10,7 +10,7 @@
 use crate::canvas::Rect;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Cursor, Ui};
-use vetro_core::config::{Config, PanelPosition, ScreensaverStyle, ThemeMode};
+use vetro_core::config::{Config, PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode};
 use vetro_core::i18n::{tr, Lang};
 use vetro_core::ipc::SettingChange;
 use vetro_core::theme::Rgba;
@@ -274,6 +274,20 @@ fn rows_for(page: SettingsPage, cfg: &Config, lang: Lang) -> Vec<RowDef> {
                 cfg.panel.reserve_space,
                 SettingChange::PanelLabels(cfg.panel.show_labels),
             ));
+            rows.push(section("sys.startmenu"));
+            rows.push(choice(
+                "sys.startmenu",
+                "sys.startmenu.hint",
+                match cfg.panel.start_menu {
+                    StartMenuStyle::Windows => tr(lang, "menu.windows").to_string(),
+                    StartMenuStyle::Whisker => tr(lang, "menu.whisker").to_string(),
+                },
+                SettingChange::StartMenuStyle(match cfg.panel.start_menu {
+                    StartMenuStyle::Windows => StartMenuStyle::Whisker,
+                    StartMenuStyle::Whisker => StartMenuStyle::Windows,
+                }),
+            ));
+            rows.push(note(tr(lang, "menu.whisker.hint").to_string()));
             rows.push(section("appearance.language"));
             rows.push(RowDef {
                 kind: RowKind::Language,

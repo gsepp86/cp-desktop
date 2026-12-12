@@ -217,8 +217,6 @@ impl Shell {
         if self.start_id.is_some() {
             return Ok(());
         }
-        let total = self.start.pinned.len().max(1) as f32;
-        let _ = total;
         let layout = panel::layout(
             self.screen.0,
             self.config.panel.height,
@@ -226,15 +224,18 @@ impl Shell {
             &self.config,
         );
         let offset = layout.start.center_x() - self.screen.0 / 2.0;
+        let (width, height) = startmenu::size(self.config.panel.start_menu);
+        // margin_bottom is the panel height exactly: the flyout touches the bar.
         let spec = SurfaceSpec::flyout(
-            startmenu::WIDTH,
-            startmenu::HEIGHT,
-            self.config.panel.height + 6.0,
+            width,
+            height,
+            self.config.panel.height,
             offset,
         );
         let id = self.make_flyout(spec)?;
         self.start_id = Some(id);
         self.start.anim = 0.0;
+        self.start.lang = self.lang;
         self.startmenu_home();
         Ok(())
     }
@@ -268,8 +269,9 @@ impl Shell {
         }
         self.close(&mut self.start_id);
         let width = 420.0;
-        let height = (self.screen.1 - self.config.panel.height - 24.0).min(660.0);
-        let spec = SurfaceSpec::flyout(width, height, self.config.panel.height + 6.0, 0.0);
+        let height = (self.screen.1 - self.config.panel.height).min(660.0);
+        // Attached to the bar, like the start menu.
+        let spec = SurfaceSpec::flyout(width, height, self.config.panel.height, 0.0);
         let id = self.make_flyout(spec)?;
         self.calendar_id = Some(id);
         Ok(())
@@ -811,7 +813,7 @@ impl Shell {
             let action = {
                 let ui = &mut self.entries[index].ui;
                 let apps = &self.apps;
-                startmenu::draw(ui, &mut self.start, apps, &mut self.icons)
+                startmenu::draw(ui, &mut self.start, apps, &mut self.icons, self.config.panel.start_menu)
             };
             if let Some(action) = action {
                 self.run_start_action(action);
@@ -981,7 +983,7 @@ impl Shell {
             PlatformEvent::Scroll { id, x, y, dy } => {
                 if self.start_id == Some(id) {
                     let steps = if dy > 0.0 { -2 } else { 2 };
-                    startmenu::scroll(&mut self.start, steps);
+                    startmenu::scroll(&mut self.start, self.config.panel.start_menu, steps);
                 } else if self.calendar_id == Some(id) {
                     let delta = if dy > 0.0 { -1 } else { 1 };
                     self.calendar.agenda_scroll =
@@ -1014,7 +1016,12 @@ impl Shell {
 
     fn handle_key(&mut self, id: SurfaceId, key: vetro_core::KeyPress) {
         if self.start_id == Some(id) {
-            let action = startmenu::handle_key(&mut self.start, &self.apps, key);
+            let action = startmenu::handle_key(
+                &mut self.start,
+                &self.apps,
+                self.config.panel.start_menu,
+                key,
+            );
             if let Some(action) = action {
                 self.run_start_action(action);
             }

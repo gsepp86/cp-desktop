@@ -92,6 +92,11 @@ fn en(key: &'static str) -> &'static str {
         "sys.delay" => "Hover delay",
         "sys.reserve" => "Reserve screen space",
         "sys.reserve.hint" => "Keep fullscreen windows clear of the bar",
+        "sys.startmenu" => "Start menu",
+        "sys.startmenu.hint" => "Both styles open attached to the bar",
+        "menu.windows" => "Windows 11",
+        "menu.whisker" => "Minimal",
+        "menu.whisker.hint" => "Categories on the left, favourites at the bottom",
 
         // Appearance
         "appearance.theme" => "Colour mode",
@@ -207,6 +212,8 @@ fn en(key: &'static str) -> &'static str {
         "shell.nothing" => "Nothing scheduled — type below to add something",
         "shell.matches" => "Best matches for",
         "shell.allday" => "All day",
+        "shell.all" => "All",
+        "shell.favorites" => "Favourites",
 
         // Month and weekday names
         "month.1" => "January",
@@ -265,6 +272,11 @@ fn it(key: &'static str) -> &'static str {
         "sys.delay" => "Ritardo anteprima",
         "sys.reserve" => "Riserva spazio",
         "sys.reserve.hint" => "Le finestre a schermo intero evitano la barra",
+        "sys.startmenu" => "Menù Start",
+        "sys.startmenu.hint" => "Entrambi gli stili si aprono attaccati alla barra",
+        "menu.windows" => "Windows 11",
+        "menu.whisker" => "Minimale",
+        "menu.whisker.hint" => "Categorie a sinistra, preferite in basso",
 
         "appearance.theme" => "Tema",
         "appearance.theme.hint" => "Automatico segue il sistema",
@@ -372,6 +384,8 @@ fn it(key: &'static str) -> &'static str {
         "shell.nothing" => "Niente in programma — scrivi sotto per aggiungere",
         "shell.matches" => "Risultati per",
         "shell.allday" => "Tutto il giorno",
+        "shell.all" => "Tutte",
+        "shell.favorites" => "Preferite",
 
         "month.1" => "gennaio",
         "month.2" => "febbraio",

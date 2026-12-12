@@ -344,6 +344,46 @@ impl Canvas {
         }
     }
 
+    /// Like [`Canvas::fill_round`], but the bottom corners stay square so the
+    /// flyout looks welded to the panel below it, the way Windows does it.
+    pub fn fill_round_top(&mut self, rect: Rect, radius: f32, color: Rgba) {
+        self.fill_round(rect, radius, color);
+        if radius > 0.0 && color.a > 0 {
+            // Overdraw the bottom strip with the same colour: its corners are
+            // the square ones.
+            let strip = Rect::new(rect.x, rect.bottom() - radius, rect.w, radius);
+            self.fill_rect(strip, color);
+        }
+    }
+
+    /// The mica gradient version of [`Canvas::fill_round_top`].
+    pub fn gradient_round_top(&mut self, rect: Rect, radius: f32, top: Rgba, bottom: Rgba) {
+        self.gradient_round(rect, radius, top, bottom);
+        if radius > 0.0 {
+            let strip = Rect::new(rect.x, rect.bottom() - radius, rect.w, radius);
+            self.fill_rect(strip, bottom);
+        }
+    }
+
+    /// A hairline border that follows the rounded top and the square bottom.
+    pub fn stroke_round_top(&mut self, rect: Rect, radius: f32, width: f32, color: Rgba) {
+        self.stroke_round(rect, radius, width, color);
+        if radius > 0.0 && color.a > 0 {
+            // The rounded stroke draws the bottom corners too; paint them over
+            // with the square sides of an attached flyout.
+            self.line(rect.x, rect.bottom() - radius, rect.x, rect.bottom(), width, color);
+            self.line(
+                rect.right(),
+                rect.bottom() - radius,
+                rect.right(),
+                rect.bottom(),
+                width,
+                color,
+            );
+            self.line(rect.x, rect.bottom(), rect.right(), rect.bottom(), width, color);
+        }
+    }
+
     pub fn load_png(path: &std::path::Path) -> Option<Pixmap> {
         let bytes = std::fs::read(path).ok()?;
         Pixmap::decode_png(&bytes).ok()
