@@ -487,6 +487,7 @@ impl Platform for X11Platform {
             let slice = &converted[start..end];
             self.conn
                 .put_image(
+                    ImageFormat::Z_PIXMAP,
                     data.window,
                     self.gc,
                     width as u16,
@@ -495,7 +496,6 @@ impl Platform for X11Platform {
                     row_start as i16,
                     0,
                     self.depth,
-                    ImageFormat::Z_PIXMAP,
                     slice,
                 )
                 .map_err(|e| e.to_string())?;
