@@ -66,6 +66,7 @@ pub enum SettingChange {
     ThemeMode(ThemeMode),
     Accent(String),
     Transparency(f32),
+    CornerRadius(f32),
     Animations(bool),
     AnimationSpeed(f32),
     PanelPosition(PanelPosition),

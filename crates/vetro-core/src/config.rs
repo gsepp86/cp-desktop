@@ -324,6 +324,7 @@ impl Config {
             S::ThemeMode(mode) => self.theme.mode = *mode,
             S::Accent(hex) => self.theme.accent = hex.clone(),
             S::Transparency(v) => self.theme.transparency = v.clamp(0.0, 0.9),
+            S::CornerRadius(v) => self.theme.corner_radius = v.clamp(0.0, 24.0),
             S::Animations(on) => self.theme.animations = *on,
             S::AnimationSpeed(v) => self.theme.animation_speed = v.clamp(0.25, 3.0),
             S::PanelPosition(p) => self.panel.position = *p,

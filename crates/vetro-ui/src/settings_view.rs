@@ -312,7 +312,7 @@ fn rows_for(page: SettingsPage, cfg: &Config, lang: Lang) -> Vec<RowDef> {
                 "appearance.corners",
                 (cfg.theme.corner_radius - 2.0) / 18.0,
                 format!("{:.0} px", cfg.theme.corner_radius),
-                |v| SettingChange::AnimationSpeed(cfg.theme.animation_speed),
+                |v| SettingChange::CornerRadius(2.0 + v * 18.0),
             ));
             rows.push(section("appearance.animations"));
             rows.push(toggle(
