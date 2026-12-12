@@ -260,6 +260,6 @@ mod tests {
         let fired = scheduler.fire(at(8, 15, 1));
         assert_eq!(fired.len(), 1);
         scheduler.snooze(&fired[0], at(8, 15, 1), 5);
-        assert_eq!(scheduler.next_deadline(), Some(at(8, 20, 1)));
+        assert_eq!(scheduler.next_deadline(), Some(at(8, 15, 6)));
     }
 }

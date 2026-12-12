@@ -131,6 +131,16 @@ fn month_of(word: &str) -> Option<u32> {
         .map(|(_, month)| *month)
 }
 
+/// Minutes in one of the unit words that can follow a bare number.
+fn unit_minutes(word: &str) -> Option<u32> {
+    match word {
+        "m" | "min" | "mins" | "minuto" | "minuti" | "minute" | "minutes" => Some(1),
+        "h" | "hr" | "hrs" | "ora" | "ore" | "hour" | "hours" => Some(60),
+        "day" | "days" | "giorno" | "giorni" => Some(60 * 24),
+        _ => None,
+    }
+}
+
 fn is_filler(word: &str) -> bool {
     // Only the words the parser itself consumes are dropped: the rest of the
     // sentence is the title, so "comprare il pane" keeps its article.
@@ -367,13 +377,16 @@ pub fn parse_quick_add(input: &str, now: NaiveDateTime) -> QuickAdd {
             }
         }
 
-        // "30 minuti prima" / "10m before": the number, its unit, then "prima".
+        // "30 minuti prima" / "10 min before": number, unit, then "prima".
         if matches!(
             next2.as_deref(),
             Some("prima") | Some("before") | Some("earlier")
         ) {
-            if let Some((minutes, _)) = next.as_ref().and_then(|word| parse_duration(word)) {
-                out.lead_min = Some(minutes);
+            if let (Ok(value), Some(factor)) = (
+                word.parse::<u32>(),
+                next.as_deref().and_then(unit_minutes),
+            ) {
+                out.lead_min = Some(value * factor);
                 out.matched.push(words[index..index + 3].join(" "));
                 index += 3;
                 continue;

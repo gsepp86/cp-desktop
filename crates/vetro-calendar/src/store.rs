@@ -389,6 +389,8 @@ impl CalendarStore {
             let start = start_text
                 .parse::<NaiveDateTime>()
                 .ok()
+                // The iCalendar form: 20260401T090000 (always floating local).
+                .or_else(|| NaiveDateTime::parse_from_str(&start_text, "%Y%m%dT%H%M%S").ok())
                 .or_else(|| {
                     chrono::NaiveDate::parse_from_str(&start_text, "%Y%m%d")
                         .ok()
