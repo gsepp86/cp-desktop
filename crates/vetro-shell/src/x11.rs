@@ -474,8 +474,11 @@ impl Platform for X11Platform {
         }
 
         let row_bytes = width as usize * 4;
-        let max_request = self.conn.maximum_request_bytes() as usize;
-        let rows_per_band = ((max_request.saturating_sub(2048)) / row_bytes.max(1)).max(1);
+        // The core protocol only guarantees 16 KiB requests without
+        // BIG-REQUESTS; 60 KiB is safe on every server and keeps the number of
+        // PutImage calls per frame small.
+        const MAX_REQUEST: usize = 60_000;
+        let rows_per_band = ((MAX_REQUEST.saturating_sub(2048)) / row_bytes.max(1)).max(1);
         let mut row_start = 0usize;
         while row_start < height as usize {
             let rows = (height as usize - row_start).min(rows_per_band);

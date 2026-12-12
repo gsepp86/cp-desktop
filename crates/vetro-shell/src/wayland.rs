@@ -173,10 +173,14 @@ impl Platform for WaylandPlatform {
             SurfaceKind::Flyout => "vetro-flyout",
             SurfaceKind::Overlay => "vetro-overlay",
         };
-        let layer_surface = self
-            .state
-            .layer_shell
-            .get_layer_surface(&qh, &window, None, layer, namespace.to_string(), id);
+        let layer_surface = self.state.layer_shell.get_layer_surface(
+            &window,
+            None,
+            layer,
+            namespace.to_string(),
+            &qh,
+            id,
+        );
 
         let mut anchor = match spec.anchor {
             Anchor::Bottom => zwlr_layer_surface_v1::Anchor::Bottom,

@@ -772,6 +772,7 @@ impl Shell {
             }
             Some(PanelAction::ShowDesktop) => self.platform.show_desktop(),
             Some(PanelAction::NewInstance) | Some(PanelAction::TaskView) | Some(PanelAction::Tray) => {}
+            None => {}
         }
 
         // Open the preview popup once the hover delay elapsed.
@@ -1096,7 +1097,7 @@ impl Shell {
         while self.running {
             self.update();
             self.render();
-            let timeout = if self.start_id.is_some() || self.calendar_id.is_some() {
+            let timeout = if self.is_open(SurfaceSlot::Start) || self.is_open(SurfaceSlot::Calendar) {
                 platform::FRAME
             } else {
                 platform::IDLE_TICK
