@@ -1228,6 +1228,7 @@ pub fn settings_event_name(event: &SettingsEvent) -> &'static str {
     match event {
         SettingsEvent::Change(_) => "change",
         SettingsEvent::Close => "close",
+        SettingsEvent::RefreshDevices => "refresh-devices",
     }
 }
 
