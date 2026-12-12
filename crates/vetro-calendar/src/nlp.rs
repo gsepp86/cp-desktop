@@ -62,7 +62,7 @@ impl QuickAdd {
     }
 }
 
-const ITALIAN_WEEKDAYS: [(&str, Weekday); 7] = [
+const ITALIAN_WEEKDAYS: &[(&str, Weekday)] = &[
     ("lunedi", Weekday::Mon),
     ("lunedì", Weekday::Mon),
     ("martedi", Weekday::Tue),
@@ -77,7 +77,7 @@ const ITALIAN_WEEKDAYS: [(&str, Weekday); 7] = [
     ("domenica", Weekday::Sun),
 ];
 
-const ENGLISH_WEEKDAYS: [(&str, Weekday); 7] = [
+const ENGLISH_WEEKDAYS: &[(&str, Weekday)] = &[
     ("monday", Weekday::Mon),
     ("tuesday", Weekday::Tue),
     ("wednesday", Weekday::Wed),
@@ -87,7 +87,7 @@ const ENGLISH_WEEKDAYS: [(&str, Weekday); 7] = [
     ("sunday", Weekday::Sun),
 ];
 
-const MONTHS: [(&str, u32); 24] = [
+const MONTHS: &[(&str, u32)] = &[
     ("gennaio", 1),
     ("gen", 1),
     ("febbraio", 2),
@@ -145,13 +145,11 @@ fn is_filler(word: &str) -> bool {
 fn parse_time(word: &str) -> Option<NaiveTime> {
     let lower = word.to_lowercase();
     let mut suffix_pm = false;
-    let mut suffix_am = false;
     let mut core = lower.as_str();
     if let Some(stripped) = core.strip_suffix("pm") {
         suffix_pm = true;
         core = stripped;
     } else if let Some(stripped) = core.strip_suffix("am") {
-        suffix_am = true;
         core = stripped;
     } else if let Some(stripped) = core.strip_suffix('h') {
         core = stripped;
