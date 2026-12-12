@@ -3,13 +3,12 @@
 //! Same renderer as the panel's calendar flyout, in a roomier window: month grid
 //! on the left, agenda and the quick-add box on the right.
 
-use chrono::Local;
+use chrono::{Datelike, Local};
 use std::time::Instant;
 use vetro_calendar::store::CalendarStore;
 use vetro_core::config::Config;
 use vetro_core::theme::Theme;
-use vetro_shell::platform::{self, Platform, PlatformEvent, SurfaceSpec};
-use vetro_ui::calendar_view::{self, CalendarAction, CalendarState};
+use vetro_shell::platform::{self, Platform, PlatformEvent, SurfaceSpec};use vetro_ui::calendar_view::{self, CalendarAction, CalendarState};
 use vetro_ui::{Canvas, Ui};
 
 fn main() {
@@ -171,7 +170,6 @@ fn run() -> Result<(), String> {
 }
 
 fn shift_month(date: chrono::NaiveDate, delta: i32) -> chrono::NaiveDate {
-    use chrono::Datelike;
     let mut month = date.month() as i32 + delta;
     let mut year = date.year();
     while month < 1 {

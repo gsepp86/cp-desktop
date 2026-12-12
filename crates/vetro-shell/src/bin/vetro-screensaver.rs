@@ -4,7 +4,7 @@
 //! Started by the panel when the session idles, and stopped by it when the user
 //! comes back. Any key press or pointer move also ends it.
 
-use chrono::Local;
+use chrono::{Local, Timelike};
 use std::time::{Duration, Instant};
 use vetro_core::config::{Config, ScreensaverStyle};
 use vetro_core::theme::Theme;
