@@ -98,7 +98,8 @@ fn run(only_installed: bool) -> Result<(), String> {
                         {
                             Ok(handle) => {
                                 installing = Some(index);
-                                state.status = Some(tr(state.lang, "store.installing"));
+                                state.status =
+                                    Some(tr(state.lang, "store.installing").to_string());
                                 child = Some(handle);
                             }
                             Err(err) => {
@@ -108,7 +109,7 @@ fn run(only_installed: bool) -> Result<(), String> {
                     }
                 }
                 StoreAction::Open(index) => {
-                    if let Some(package) = state.visible().get(index).copied() {
+                    if let Some(package) = state.visible().get(index) {
                         // An installed app is just a desktop entry.
                         if let Some(app) = vetro_core::apps::load_all()
                             .into_iter()
@@ -164,8 +165,11 @@ fn run(only_installed: bool) -> Result<(), String> {
                         match action {
                             StoreAction::Close => running = false,
                             StoreAction::Install(index) => {
-                                if let Some(package) = state.visible().get(index).copied() {
-                                    let (program, args) = package.install_command();
+                                let command = state
+                                    .visible()
+                                    .get(index)
+                                    .map(|package| package.install_command());
+                                if let Some((program, args)) = command {
                                     if let Ok(handle) = Command::new(program)
                                         .args(&args)
                                         .stdout(Stdio::null())
@@ -174,7 +178,7 @@ fn run(only_installed: bool) -> Result<(), String> {
                                     {
                                         installing = Some(index);
                                         state.status =
-                                            Some(tr(state.lang, "store.installing"));
+                                            Some(tr(state.lang, "store.installing").to_string());
                                         child = Some(handle);
                                     }
                                 }
