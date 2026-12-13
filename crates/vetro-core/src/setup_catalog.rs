@@ -228,15 +228,17 @@ impl Selection {
         crate::write_atomic(path, &text)
     }
 
-    /// Every slot starts ticked with its recommendation.
+    /// Every slot starts ticked with its recommendation, unless a saved
+    /// selection already says otherwise.
     pub fn fill_defaults(&mut self, slots: &[Slot]) {
+        let fresh = self.included.is_empty();
         for slot in slots {
             if !self.chosen.contains_key(slot.id) {
                 if let Some(first) = slot.candidates.first() {
                     self.chosen.insert(slot.id.to_string(), first.id.clone());
                 }
             }
-            if self.included.is_empty() {
+            if fresh {
                 self.included.push(slot.id.to_string());
             }
         }
