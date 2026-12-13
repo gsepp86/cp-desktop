@@ -84,12 +84,11 @@ fn run(only_installed: bool) -> Result<(), String> {
         if let Some(action) = action {
             match action {
                 StoreAction::Install(index) => {
-                    if let Some(package) = state.visible().get(index).copied() {
-                        let (program, args) = if config.store.preferred.is_empty() {
-                            package.install_command()
-                        } else {
-                            package.install_command()
-                        };
+                    let command = state
+                        .visible()
+                        .get(index)
+                        .map(|package| package.install_command());
+                    if let Some((program, args)) = command {
                         match Command::new(program)
                             .args(&args)
                             .stdout(Stdio::null())
