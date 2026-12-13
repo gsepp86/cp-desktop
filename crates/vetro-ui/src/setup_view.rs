@@ -8,7 +8,6 @@
 use crate::canvas::Rect;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Cursor, Ui};
-use vetro_core::i18n::tr;
 use vetro_core::setup_catalog::{Selection, Slot};
 
 pub const WIDTH: f32 = 760.0;
@@ -157,9 +156,12 @@ pub fn draw(ui: &mut Ui, state: &mut SetupState) -> Option<SetupAction> {
             let shown = ui.canvas.ellipsize(&label, 11.0, chip.w - 12.0);
             ui.canvas
                 .text_in(chip.inset_xy(8.0, 0.0), &shown, 11.0, theme.text);
+            let note = ui
+                .canvas
+                .ellipsize(&candidate.note, 9.5, rect.w - 260.0);
             ui.canvas.text_in(
                 Rect::new(rect.x + 34.0, rect.y + 62.0, rect.w - 240.0, 12.0),
-                &ui.canvas.ellipsize(&candidate.note, 9.5, rect.w - 260.0),
+                &note,
                 9.5,
                 theme.text_disabled,
             );

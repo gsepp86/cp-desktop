@@ -50,8 +50,9 @@ impl StoreState {
         }
     }
 
-    /// The apps the list shows right now.
-    pub fn visible(&self) -> Vec<&StoreApp> {
+    /// The apps the list shows right now. Owned, so drawing never holds a
+    /// borrow of the state while it changes it.
+    pub fn visible(&self) -> Vec<StoreApp> {
         store_catalog::filter(
             &self.apps,
             &self.category,
@@ -59,10 +60,13 @@ impl StoreState {
             &self.formats,
             self.only_installed,
         )
+        .into_iter()
+        .cloned()
+        .collect()
     }
 
-    pub fn selected_app(&self) -> Option<&StoreApp> {
-        self.visible().get(self.selected).copied()
+    pub fn selected_app(&self) -> Option<StoreApp> {
+        self.visible().get(self.selected).cloned()
     }
 
     pub fn refresh_selection(&mut self) {
@@ -312,7 +316,7 @@ pub fn draw(
     // Right: the preview.
     ui.canvas
         .fill_round(preview, theme.radius, theme.surface_alt.fade(0.55));
-    if let Some(app) = visible.get(state.selected).copied() {
+    if let Some(app) = visible.get(state.selected) {
         let icon_box = Rect::new(preview.x + 16.0, preview.y + 16.0, 48.0, 48.0);
         match app.icon.as_deref().and_then(vetro_core::apps::resolve_icon) {
             Some(path) => {
@@ -387,7 +391,6 @@ pub fn draw(
         // Install the preferred format first, when several match.
         let same_name: Vec<&StoreApp> = visible
             .iter()
-            .copied()
             .filter(|other| other.name == app.name && !other.installed)
             .collect();
         if same_name.len() > 1 {
