@@ -24,35 +24,58 @@
       <rect x="152" y="282" width="206" height="32" rx="6" fill="none"/>
       <rect x="152" y="316" width="206" height="32" rx="6" fill="none"/>
       <rect x="152" y="350" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="384" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="418" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="452" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="486" width="206" height="32" rx="6" fill="none"/>
+      <rect x="152" y="520" width="206" height="32" rx="6" fill="none"/>
     </g>
     <rect x="154" y="122" width="3" height="12" rx="1.5" fill="#005fb8"/>
     <g fill="#1b1b1b">
       <text x="190" y="133" font-weight="600">Sistema</text>
-      <text x="190" y="167" fill="#3a3a3a">Aspetto</text>
-      <text x="190" y="201" fill="#3a3a3a">Gesti</text>
-      <text x="190" y="235" fill="#3a3a3a">Risparmio energetico</text>
-      <text x="190" y="269" fill="#3a3a3a">Salvaschermo</text>
-      <text x="190" y="303" fill="#3a3a3a">Calendario</text>
-      <text x="190" y="337" fill="#3a3a3a">Applicazioni</text>
-      <text x="190" y="371" fill="#3a3a3a">Informazioni</text>
+      <text x="190" y="167" fill="#3a3a3a">Applicazioni</text>
+      <text x="190" y="201" fill="#3a3a3a">Aspetto</text>
+      <text x="190" y="235" fill="#3a3a3a">Gesti</text>
+      <text x="190" y="269" fill="#3a3a3a">Dispositivi</text>
+      <text x="190" y="303" fill="#3a3a3a">Suono</text>
+      <text x="190" y="337" fill="#3a3a3a">Schermo</text>
+      <text x="190" y="371" fill="#3a3a3a">Assistente</text>
+      <text x="190" y="405" fill="#3a3a3a">Sfondo</text>
+      <text x="190" y="439" fill="#3a3a3a">Risparmio energetico</text>
+      <text x="190" y="473" fill="#3a3a3a">Salvaschermo</text>
+      <text x="190" y="507" fill="#3a3a3a">Calendario</text>
+      <text x="190" y="541" fill="#3a3a3a">Informazioni</text>
     </g>
     <g fill="none" stroke="#005fb8" stroke-width="1.3" stroke-linecap="round">
       <rect x="166" y="122" width="14" height="11" rx="2"/>
       <line x1="173" y1="137" x2="173" y2="141"/>
-      <circle cx="173" cy="157" r="4"/>
-      <path d="M166 167h14M170 151l-2-3M176 151l2-3M171 169v2M176 169v2"/>
-      <rect x="166" y="188" width="5" height="5"/>
-      <rect x="174" y="188" width="5" height="5"/>
-      <rect x="166" y="196" width="5" height="5"/>
-      <rect x="174" y="196" width="5" height="5"/>
-      <rect x="166" y="221" width="13" height="8" rx="2"/>
-      <rect x="178" y="224" width="2" height="3"/>
-      <circle cx="173" cy="257" r="6"/>
-      <path d="M173 253v4l3 2"/>
-      <rect x="166" y="287" width="14" height="12" rx="2"/>
-      <line x1="166" y1="292" x2="180" y2="292"/>
-      <circle cx="173" cy="357" r="4"/>
-      <path d="M166 367c1-3 4-4 7-4s6 1 7 4"/>
+      <rect x="166" y="156" width="5" height="5"/>
+      <rect x="174" y="156" width="5" height="5"/>
+      <rect x="166" y="164" width="5" height="5"/>
+      <rect x="174" y="164" width="5" height="5"/>
+      <circle cx="173" cy="196" r="4"/>
+      <path d="M166 196h14M170 190l-2-3M176 190l2-3M171 205v2M176 205v2"/>
+      <path d="M167 226h5v5h-5zM173 226h5v5h-5zM167 232h5v5h-5zM173 232h5v5h-5z"/>
+      <rect x="168" y="256" width="10" height="16" rx="2"/>
+      <line x1="172" y1="268" x2="174" y2="268"/>
+      <path d="M167 295l4-2v12l-4-2z"/>
+      <path d="M174 296c2 1 2 5 0 6"/>
+      <rect x="166" y="326" width="14" height="10" rx="1.5"/>
+      <line x1="170" y1="342" x2="176" y2="342"/>
+      <path d="M173 361l1.5 3.5L178 366l-3.5 1.5L173 371l-1.5-3.5L168 366l3.5-1.5z"/>
+      <rect x="166" y="392" width="14" height="12" rx="2"/>
+      <path d="M167 402l4-5 3 3 2-2 3 4z"/>
+      <rect x="166" y="430" width="13" height="8" rx="1.5"/>
+      <rect x="179" y="432" width="2" height="4"/>
+      <circle cx="173" cy="466" r="7"/>
+      <path d="M173 461v5l3 2"/>
+      <rect x="166" y="496" width="14" height="13" rx="2"/>
+      <line x1="166" y1="501" x2="180" y2="501"/>
+      <line x1="171" y1="494" x2="171" y2="498"/>
+      <line x1="176" y1="494" x2="176" y2="498"/>
+      <circle cx="173" cy="536" r="6"/>
+      <line x1="173" y1="533" x2="173" y2="539"/>
+      <circle cx="173" cy="530.5" r="0.8" fill="#005fb8"/>
     </g>
 
     <!-- content -->
@@ -107,9 +130,9 @@
       <text x="392" y="566" fill="#1b1b1b" font-size="12.5">Lingua</text>
       <text x="392" y="582" fill="#6a6a73" font-size="10.5">Lingua dell'interfaccia</text>
       <rect x="932" y="552" width="178" height="26" rx="5" fill="#f7f7f9"/>
-      <rect x="934" y="554" width="88" height="22" rx="4" fill="#005fb8"/>
-      <text x="977" y="569" fill="#ffffff" font-size="11.5" text-anchor="middle">English</text>
-      <text x="1066" y="569" fill="#5a5a63" font-size="11.5" text-anchor="middle">Italiano</text>
+      <rect x="1022" y="554" width="88" height="22" rx="4" fill="#005fb8"/>
+      <text x="977" y="569" fill="#5a5a63" font-size="11.5" text-anchor="middle">English</text>
+      <text x="1066" y="569" fill="#ffffff" font-size="11.5" text-anchor="middle">Italiano</text>
     </g>
   </g>
 </svg>

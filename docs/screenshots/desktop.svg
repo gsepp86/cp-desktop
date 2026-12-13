@@ -200,7 +200,7 @@
     <line x1="0" y1="672.5" x2="1280" y2="672.5" stroke="#ffffff" stroke-opacity="0.10"/>
 
     <!-- centred cluster -->
-    <g transform="translate(468,678)">
+    <g transform="translate(534,678)">
       <rect x="0" y="0" width="36" height="36" rx="9" fill="#3a3a3c"/>
       <g fill="#0a84ff">
         <rect x="8" y="7" width="8" height="8" rx="1.6"/>

@@ -12,7 +12,7 @@
 ## Italiano
 
 CP-Desktop è un *desktop environment* leggero: un pannello, **tre** menù Start
-(a griglia, minimale e Launchpad), **due temi** (Classico e Fluido), un pannello impostazioni
+(a griglia, minimale e Launchpad), **due temi** (Windows 11 e macOS), un pannello impostazioni
 bilingue con 13 sezioni, un **assistente online gratuito**, un **App Store**
 minimale, un'**installer** che consiglia le app che completano il desktop, sfondi
 che ruotano, un calendario con promemoria e allarmi, un salvaschermo e il
@@ -48,21 +48,23 @@ openbox, i3). Dettagli in [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Menù Start: screenshot
 
-**Tema Classico — griglia**
+**Tema Windows 11 — griglia**
 
-![Start Classico](docs/screenshots/start-classic.svg)
+![Start Windows 11](docs/screenshots/start-windows.svg)
 
-**Tema Classico — minimale**
+**Tema Windows 11 — minimale**
 
-![Start Classico minimale](docs/screenshots/start-classic-minimal.svg)
+![Start Windows 11 minimale](docs/screenshots/start-windows-minimal.svg)
 
-**Tema Fluido — griglia**
+**Tema macOS — griglia**, staccato dalla barra da uno spazio di 10 px
 
-![Start Fluido](docs/screenshots/start-fluid.svg)
+![Start macOS](docs/screenshots/start-macos.svg)
 
-**Tema Fluido — minimale**
+**Tema macOS — minimale**, con lo stesso spazio sotto il menù
 
-![Start Fluido minimale](docs/screenshots/start-fluid-minimal.svg)
+![Start macOS minimale](docs/screenshots/start-macos-minimal.svg)
+
+**Launchpad** — lo stile nuovo, con il cestino: è l'anteprima in alto.
 
 > Gli screenshot sono ricostruzioni vettoriali dell'interfaccia disegnata da
 > `vetro-ui`: la stessa geometria, gli stessi colori e gli stessi testi del codice.
@@ -83,9 +85,10 @@ openbox, i3). Dettagli in [docs/INSTALL.md](docs/INSTALL.md).
 
 ### I due temi
 
-In **Aspetto → Tema** si sceglie **Classico** o **Fluido**: cambiano palette
-(superfici piene o traslucide), raggi, pesi e colori di tutti i controlli. Lo
-stesso renderer disegna entrambi: non c'è una seconda interfaccia da mantenere.
+In **Aspetto → Tema** si sceglie **Windows 11** o **macOS**: cambiano palette
+(superfici piene o traslucide), raggi, pesi e colori di tutti i controlli. Con
+macOS i menù si staccano dalla barra di 10 px. Lo stesso renderer disegna
+entrambi: non c'è una seconda interfaccia da mantenere.
 
 ### Assistente (gratis)
 
@@ -175,7 +178,7 @@ finito:
 CP-Desktop is a lightweight desktop environment for Linux: a centred taskbar with
 hover previews, **three** start menu styles (a grid, a minimal menu with
 categories and a favourites strip, and the macOS Launchpad with a trash that
-uninstalls apps), **two** themes (Classic and Fluid), a bilingual thirteenth-page
+uninstalls apps), **two** themes (Windows 11 and macOS), a bilingual thirteenth-page
 settings window, a **free assistant**, a minimal **App Store**, a
 first-run **installer** that suggests the apps that complete the desktop, rotating
 wallpapers, a calendar with reminders and alarms, a screensaver and a power-saving
