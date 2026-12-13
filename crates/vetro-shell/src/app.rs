@@ -374,6 +374,30 @@ impl Shell {
         self.poll_ipc();
     }
 
+    /// Ask the compositor for a virtual desktop. Every compositor spells it
+    /// differently, so try the two text-based ones and stay quiet if neither is
+    /// installed: the shell only drives what it can see.
+    fn switch_workspace(&mut self, index: u8) {
+        self.panel_state.active_workspace = index;
+        let target = (index + 1).to_string();
+        for (program, args) in [
+            ("swaymsg", vec!["workspace", "number", &target]),
+            ("hyprctl", vec!["dispatch", "workspace", &target]),
+            ("wmctrl", vec!["-s", &index.to_string()]),
+        ] {
+            match Command::new(program)
+                .args(&args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+            {
+                Ok(status) if status.success() => return,
+                _ => continue,
+            }
+        }
+        eprintln!("vetro: no compositor answered for workspace {target}");
+    }
+
     fn update_clock(&mut self, now: NaiveDateTime) {
         let cfg = &self.config.panel;
         self.panel_state.time = if cfg.clock_24h {
@@ -698,6 +722,7 @@ impl Shell {
     /// Draw every surface. Called once per loop iteration.
     fn render(&mut self) {
         let dt = 1.0 / 60.0;
+        vetro_ui::icons::set_style(self.theme.icons);
         let ids: Vec<SurfaceId> = self.entries.iter().map(|entry| entry.id).collect();
         for id in ids {
             let Some(index) = self.entries.iter().position(|entry| entry.id == id) else {
@@ -731,6 +756,14 @@ impl Shell {
         panel_state.start_open = self.start_id.is_some();
         panel_state.calendar_open = self.calendar_id.is_some();
         panel_state.start_anim = self.start.anim;
+        panel_state.workspaces = self.config.panel.workspaces;
+        panel_state.show_workspaces = self.config.panel.show_workspaces;
+        if panel_state.active_workspace >= panel_state.workspaces {
+            panel_state.active_workspace = 0;
+        }
+        // The config is the source of truth for the mixer.
+        panel_state.volume = self.config.sound.volume;
+        panel_state.muted = self.config.sound.muted;
         let action = {
             let ui = &mut self.entries[index].ui;
             panel::draw(ui, &panel_state, &self.config)
@@ -771,6 +804,7 @@ impl Shell {
                 self.close_preview();
             }
             Some(PanelAction::ShowDesktop) => self.platform.show_desktop(),
+            Some(PanelAction::Workspace(index)) => self.switch_workspace(index),
             Some(PanelAction::NewInstance) | Some(PanelAction::TaskView) | Some(PanelAction::Tray) => {}
             None => {}
         }

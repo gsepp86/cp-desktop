@@ -4,7 +4,29 @@
 //! makes every glyph follow the theme colour (and the accent colour) exactly.
 
 use crate::canvas::{Canvas, Rect};
+use std::sync::atomic::{AtomicU8, Ordering};
+use vetro_core::config::IconStyle;
 use vetro_core::theme::Rgba;
+
+/// Glyph weight, set once per frame by the shell from the settings.
+static STYLE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_style(style: IconStyle) {
+    let value = match style {
+        IconStyle::Fluent => 0,
+        IconStyle::Outline => 1,
+        IconStyle::Filled => 2,
+    };
+    STYLE.store(value, Ordering::Relaxed);
+}
+
+fn weight() -> f32 {
+    match STYLE.load(Ordering::Relaxed) {
+        1 => 0.7,
+        2 => 1.35,
+        _ => 1.0,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Icon {
@@ -64,7 +86,7 @@ pub fn draw_with(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Rgba, accen
     let gx = |v: f32| ox + v * u;
     let gy = |v: f32| oy + v * u;
     let gr = |v: f32| v * u;
-    let stroke = (size / 14.0).clamp(1.1, 2.4);
+    let stroke = ((size / 14.0).clamp(1.1, 2.4) * weight()).max(0.6);
 
     match icon {
         Icon::Start => {

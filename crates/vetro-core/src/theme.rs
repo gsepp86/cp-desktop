@@ -116,6 +116,8 @@ pub struct Theme {
     pub animations: bool,
     pub speed: f32,
     pub transparency: f32,
+    /// Glyph weight the shell draws with.
+    pub icons: crate::config::IconStyle,
 }
 
 impl Theme {
@@ -146,6 +148,7 @@ impl Theme {
                 animations: true,
                 speed: 1.0,
                 transparency: 0.18,
+                icons: crate::config::IconStyle::Fluent,
             }
         } else {
             Theme {
@@ -173,6 +176,7 @@ impl Theme {
                 animations: true,
                 speed: 1.0,
                 transparency: 0.18,
+                icons: crate::config::IconStyle::Fluent,
             }
         }
     }
@@ -195,6 +199,7 @@ impl Theme {
             };
         }
         theme.animations = cfg.theme.animations;
+        theme.icons = cfg.theme.icons;
         theme.speed = cfg.theme.animation_speed.max(0.1);
         theme.transparency = cfg.theme.transparency.clamp(0.0, 0.9);
         theme.radius = cfg.theme.corner_radius.clamp(0.0, 24.0);

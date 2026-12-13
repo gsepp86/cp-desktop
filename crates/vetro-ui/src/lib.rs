@@ -18,3 +18,6 @@ pub mod widgets;
 pub use canvas::{Canvas, Rect};
 pub use icons::Icon;
 pub use widgets::{Hit, HitId, Ui};
+
+/// Glyph style hooks, re-exported so the shell can set it once per frame.
+pub use icons::set_style as set_icon_style;

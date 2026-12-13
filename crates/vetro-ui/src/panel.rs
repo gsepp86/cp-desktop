@@ -29,6 +29,8 @@ pub enum PanelAction {
     ShowDesktop,
     TaskView,
     Tray,
+    /// Switch to the virtual desktop at this (zero-based) index.
+    Workspace(u8),
 }
 
 #[derive(Clone)]
@@ -50,6 +52,10 @@ pub struct PanelState {
     pub hover_window: Option<u64>,
     pub hover_since_ms: u64,
     pub show_desktop_hover: f32,
+    /// Virtual desktops: how many, and which one is active.
+    pub workspaces: u8,
+    pub active_workspace: u8,
+    pub show_workspaces: bool,
 }
 
 impl Default for PanelState {
@@ -71,6 +77,9 @@ impl Default for PanelState {
             hover_window: None,
             hover_since_ms: 0,
             show_desktop_hover: 0.0,
+            workspaces: 4,
+            active_workspace: 0,
+            show_workspaces: true,
         }
     }
 }
@@ -79,6 +88,7 @@ impl Default for PanelState {
 pub struct PanelLayout {
     pub panel: Rect,
     pub start: Rect,
+    pub workspace_rects: Vec<Rect>,
     pub task_rects: Vec<Rect>,
     pub pinned_rects: Vec<Rect>,
     pub clock: Rect,
@@ -93,8 +103,14 @@ pub fn layout(width: f32, height: f32, state: &PanelState, _cfg: &Config) -> Pan
 
     let task_count = state.tasks.len();
     let pinned_count = state.pinned.len();
+    let workspace_count = if state.show_workspaces {
+        state.workspaces as usize
+    } else {
+        0
+    };
     let cluster_width = button
         + gap
+        + workspace_count as f32 * (14.0 + 4.0)
         + (pinned_count + task_count) as f32 * (button + gap);
 
     let tray_width = 24.0 + 24.0 + 34.0 + 24.0 + 96.0;
@@ -103,6 +119,14 @@ pub fn layout(width: f32, height: f32, state: &PanelState, _cfg: &Config) -> Pan
 
     let start = Rect::new(cluster_x, y, button, button);
     let mut x = start.right() + gap;
+    let mut workspace_rects = Vec::with_capacity(workspace_count);
+    for _ in 0..workspace_count {
+        workspace_rects.push(Rect::new(x, y + 4.0, 14.0, button - 8.0));
+        x += 14.0 + 4.0;
+    }
+    if workspace_count > 0 {
+        x += gap;
+    }
     let mut pinned_rects = Vec::with_capacity(pinned_count);
     for _ in 0..pinned_count {
         pinned_rects.push(Rect::new(x, y, button, button));
@@ -121,6 +145,7 @@ pub fn layout(width: f32, height: f32, state: &PanelState, _cfg: &Config) -> Pan
     PanelLayout {
         panel,
         start,
+        workspace_rects,
         task_rects,
         pinned_rects,
         clock,
@@ -183,6 +208,29 @@ pub fn draw(ui: &mut Ui, state: &PanelState, cfg: &Config) -> Option<PanelAction
     ui.hit(start_id, layout.start, Cursor::Pointer);
     if ui.is_clicked(start_id) {
         action = Some(PanelAction::ToggleStart);
+    }
+
+    // Virtual desktops: one dash per desktop, the active one filled.
+    for (index, rect) in layout.workspace_rects.iter().enumerate() {
+        let id = hit_id(400 + index as u64);
+        let active = state.active_workspace as usize == index;
+        let hovered = ui.is_hovered(id);
+        let color = if active {
+            theme.accent
+        } else if hovered {
+            theme.text
+        } else {
+            theme.text_disabled
+        };
+        ui.canvas.fill_round(
+            Rect::new(rect.x, rect.y + 4.0, rect.w, rect.h - 8.0),
+            2.0,
+            color,
+        );
+        ui.hit(id, rect, Cursor::Pointer);
+        if ui.is_clicked(id) {
+            action = Some(PanelAction::Workspace(index as u8));
+        }
     }
 
     // Pinned launchers.
