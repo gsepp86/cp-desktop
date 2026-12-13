@@ -16,6 +16,7 @@ pub struct Config {
     pub calendar: CalendarSettings,
     pub sound: SoundSettings,
     pub display: DisplaySettings,
+    pub assistant: AssistantConfig,
 }
 
 /// Sound: the mixer the panel's volume button drives, and whether the shell
@@ -77,6 +78,7 @@ impl Default for Config {
             calendar: CalendarSettings::default(),
             sound: SoundSettings::default(),
             display: DisplaySettings::default(),
+            assistant: AssistantConfig::default(),
         }
     }
 }
@@ -89,9 +91,54 @@ pub enum ThemeMode {
     Auto,
 }
 
+/// Which design language the shell speaks. Both are fully drawn by the same
+/// code; the style changes palette, radii, control shapes and typography.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeStyle {
+    Windows11,
+    MacOs,
+}
+
+/// The online assistant, Siri style: on-device intents first, the model only
+/// for real questions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AssistantConfig {
+    pub enabled: bool,
+    /// `auto` prefers a local Ollama, then OpenRouter.
+    pub provider: String,
+    /// OpenRouter key (free tier). Never written by the shell itself.
+    pub api_key: String,
+    /// Empty picks the model from the question.
+    pub model: String,
+    /// Answers are clamped to this many lines unless the question asks to
+    /// elaborate.
+    pub max_lines: u32,
+    /// Read answers aloud with `spd-say`/`espeak-ng`.
+    pub speak: bool,
+    /// Local Ollama endpoint.
+    pub ollama_url: String,
+}
+
+impl Default for AssistantConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            provider: "auto".into(),
+            api_key: String::new(),
+            model: String::new(),
+            max_lines: 3,
+            speak: false,
+            ollama_url: "http://127.0.0.1:11434".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThemeSettings {
+    pub style: ThemeStyle,
     pub mode: ThemeMode,
     /// Hex colour, e.g. `#4cc2ff`. Empty means "Windows 11 default blue".
     pub accent: String,
@@ -110,6 +157,7 @@ pub struct ThemeSettings {
 impl Default for ThemeSettings {
     fn default() -> Self {
         Self {
+            style: ThemeStyle::Windows11,
             mode: ThemeMode::Dark,
             accent: String::new(),
             transparency: 0.18,
@@ -420,6 +468,7 @@ impl Config {
         match change {
             S::Language(code) => self.language = code.clone(),
             S::ThemeMode(mode) => self.theme.mode = *mode,
+            S::ThemeStyle(style) => self.theme.style = *style,
             S::Accent(hex) => self.theme.accent = hex.clone(),
             S::Transparency(v) => self.theme.transparency = v.clamp(0.0, 0.9),
             S::CornerRadius(v) => self.theme.corner_radius = v.clamp(0.0, 24.0),
@@ -443,6 +492,12 @@ impl Config {
             S::Mixer(name) => self.sound.mixer = name.clone(),
             S::DisplayScale(value) => self.display.scale = value.clamp(0.0, 4.0),
             S::DisplayMode(mode) => self.display.mode = mode.clone(),
+            S::AssistantEnabled(on) => self.assistant.enabled = *on,
+            S::AssistantProvider(provider) => self.assistant.provider = provider.clone(),
+            S::AssistantKey(key) => self.assistant.api_key = key.clone(),
+            S::AssistantModel(model) => self.assistant.model = model.clone(),
+            S::AssistantMaxLines(lines) => self.assistant.max_lines = (*lines).clamp(1, 12),
+            S::AssistantSpeak(on) => self.assistant.speak = *on,
             S::PanelHeight(v) => self.panel.height = v.clamp(36.0, 96.0),
             S::PanelLabels(on) => self.panel.show_labels = *on,
             S::Clock24h(on) => self.panel.clock_24h = *on,

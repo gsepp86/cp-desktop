@@ -2,7 +2,7 @@
 //! daemon. One line of JSON per message over a Unix socket in `XDG_RUNTIME_DIR`.
 
 use crate::config::{
-    IconStyle, PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode,
+    IconStyle, PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode, ThemeStyle,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -66,6 +66,7 @@ pub enum Event {
 pub enum SettingChange {
     Language(String),
     ThemeMode(ThemeMode),
+    ThemeStyle(ThemeStyle),
     Accent(String),
     Transparency(f32),
     CornerRadius(f32),
@@ -88,6 +89,12 @@ pub enum SettingChange {
     Mixer(String),
     DisplayScale(f32),
     DisplayMode(String),
+    AssistantEnabled(bool),
+    AssistantProvider(String),
+    AssistantKey(String),
+    AssistantModel(String),
+    AssistantMaxLines(u32),
+    AssistantSpeak(bool),
     PanelHeight(f32),
     PanelLabels(bool),
     Clock24h(bool),

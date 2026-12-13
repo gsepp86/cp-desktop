@@ -5,6 +5,7 @@
 //! behaviour testable with plain `cargo test`.
 
 pub mod apps;
+pub mod assistant;
 pub mod config;
 pub mod fonts;
 pub mod gesture;

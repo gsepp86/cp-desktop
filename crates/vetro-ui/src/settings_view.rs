@@ -11,7 +11,7 @@ use crate::canvas::Rect;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Cursor, Ui};
 use vetro_core::config::{
-    Config, IconStyle, PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode,
+    Config, IconStyle, PanelPosition, ScreensaverStyle, StartMenuStyle, ThemeMode, ThemeStyle,
 };
 use vetro_core::i18n::{tr, Lang};
 use vetro_core::ipc::SettingChange;
@@ -25,6 +25,7 @@ pub enum SettingsPage {
     Devices,
     Sound,
     Display,
+    Assistant,
     Power,
     Screensaver,
     Calendar,
@@ -32,13 +33,14 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 10] = [
+    pub const ALL: [SettingsPage; 11] = [
         SettingsPage::System,
         SettingsPage::Personalization,
         SettingsPage::Gestures,
         SettingsPage::Devices,
         SettingsPage::Sound,
         SettingsPage::Display,
+        SettingsPage::Assistant,
         SettingsPage::Power,
         SettingsPage::Screensaver,
         SettingsPage::Calendar,
@@ -53,6 +55,7 @@ impl SettingsPage {
             SettingsPage::Devices => "nav.devices",
             SettingsPage::Sound => "nav.sound",
             SettingsPage::Display => "nav.display",
+            SettingsPage::Assistant => "nav.assistant",
             SettingsPage::Power => "nav.power",
             SettingsPage::Screensaver => "nav.screensaver",
             SettingsPage::Calendar => "nav.calendar",
@@ -68,6 +71,7 @@ impl SettingsPage {
             SettingsPage::Devices => Icon::Bluetooth,
             SettingsPage::Sound => Icon::Volume,
             SettingsPage::Display => Icon::Monitor,
+            SettingsPage::Assistant => Icon::Assistant,
             SettingsPage::Power => Icon::Battery(0.8),
             SettingsPage::Screensaver => Icon::Clock,
             SettingsPage::Calendar => Icon::Calendar,
@@ -83,6 +87,7 @@ impl SettingsPage {
             SettingsPage::Devices => "devices",
             SettingsPage::Sound => "sound",
             SettingsPage::Display => "display",
+            SettingsPage::Assistant => "assistant",
             SettingsPage::Power => "power",
             SettingsPage::Screensaver => "screensaver",
             SettingsPage::Calendar => "calendar",
@@ -348,6 +353,13 @@ fn duration(lang: Lang, seconds: u64) -> String {
     }
 }
 
+/// The last `count` characters of a secret, for the "…abcd" hint.
+fn tail(secret: &str, count: usize) -> String {
+    let chars: Vec<char> = secret.chars().collect();
+    let start = chars.len().saturating_sub(count);
+    chars[start..].iter().collect()
+}
+
 /// The i18n key for a gesture action, so corners and gestures read the same.
 fn action_key(action: vetro_core::GestureAction) -> &'static str {
     match action.id() {
@@ -457,6 +469,18 @@ fn rows_for(
             });
         }
         SettingsPage::Personalization => {
+            rows.push(choice(
+                "appearance.style",
+                "appearance.style.hint",
+                match cfg.theme.style {
+                    ThemeStyle::Windows11 => tr(lang, "style.windows").to_string(),
+                    ThemeStyle::MacOs => tr(lang, "style.macos").to_string(),
+                },
+                SettingChange::ThemeStyle(match cfg.theme.style {
+                    ThemeStyle::Windows11 => ThemeStyle::MacOs,
+                    ThemeStyle::MacOs => ThemeStyle::Windows11,
+                }),
+            ));
             rows.push(section("appearance.theme"));
             rows.push(choice(
                 "appearance.theme",
@@ -724,6 +748,77 @@ fn rows_for(
                 tr(lang, "display.resolution"),
                 tr(lang, "display.resolution.hint")
             )));
+        }
+        SettingsPage::Assistant => {
+            rows.push(section("nav.assistant"));
+            rows.push(toggle(
+                "ai.enabled",
+                "ai.enabled.hint",
+                cfg.assistant.enabled,
+                SettingChange::AssistantEnabled(!cfg.assistant.enabled),
+            ));
+            rows.push(choice(
+                "ai.provider",
+                "ai.provider.hint",
+                if cfg.assistant.provider.is_empty() {
+                    tr(lang, "ai.auto").to_string()
+                } else {
+                    cfg.assistant.provider.clone()
+                },
+                SettingChange::AssistantProvider(match cfg.assistant.provider.as_str() {
+                    "" => "ollama".into(),
+                    "ollama" => "openrouter".into(),
+                    _ => String::new(),
+                }),
+            ));
+            rows.push(RowDef {
+                kind: RowKind::Info {
+                    label: tr(lang, "ai.key").to_string(),
+                    value: if cfg.assistant.api_key.is_empty() {
+                        "—".to_string()
+                    } else {
+                        // Never print the key itself.
+                        format!("…{}", tail(&cfg.assistant.api_key, 4))
+                    },
+                    action: Some(("config.toml", 0x5345_6001)),
+                },
+            });
+            rows.push(choice(
+                "ai.model",
+                "ai.model.hint",
+                if cfg.assistant.model.is_empty() {
+                    tr(lang, "ai.auto").to_string()
+                } else {
+                    cfg.assistant.model.clone()
+                },
+                SettingChange::AssistantModel(match cfg.assistant.model.as_str() {
+                    "" => "meta-llama/llama-3.1-8b-instruct:free".into(),
+                    "meta-llama/llama-3.1-8b-instruct:free" => {
+                        "deepseek/deepseek-r1:free".into()
+                    }
+                    "deepseek/deepseek-r1:free" => {
+                        "qwen/qwen-2.5-coder-32b-instruct:free".into()
+                    }
+                    _ => String::new(),
+                }),
+            ));
+            rows.push(slider(
+                "ai.lines",
+                (cfg.assistant.max_lines.saturating_sub(1)) as f32 / 7.0,
+                format!("{}", cfg.assistant.max_lines),
+                |v| SettingChange::AssistantMaxLines((1.0 + v * 7.0).round() as u32),
+            ));
+            rows.push(toggle(
+                "ai.speak",
+                "ai.speak.hint",
+                cfg.assistant.speak,
+                SettingChange::AssistantSpeak(!cfg.assistant.speak),
+            ));
+            rows.push(note(tr(lang, "ai.ask").to_string()));
+            rows.push(note(
+                "Ollama: 127.0.0.1:11434 · OpenRouter: openrouter.ai/keys (free tier)"
+                    .to_string(),
+            ));
         }
         SettingsPage::Power => {
             rows.push(section("nav.power"));

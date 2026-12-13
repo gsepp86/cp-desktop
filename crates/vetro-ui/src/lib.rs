@@ -6,6 +6,7 @@
 //!
 //! Coordinates are logical pixels; [`Canvas`] multiplies by the UI scale.
 
+pub mod assistant_view;
 pub mod calendar_view;
 pub mod canvas;
 pub mod icons;

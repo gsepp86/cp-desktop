@@ -66,6 +66,8 @@ pub enum Icon {
     Edit,
     Trash,
     TaskView,
+    /// The assistant: four sparkles, no microphone needed.
+    Assistant,
 }
 
 /// Draw `icon` inside `rect` using `color` (and `accent` where a glyph has two
@@ -375,6 +377,27 @@ pub fn draw_with(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Rgba, accen
                 color,
             );
         }
+        Icon::Assistant => {
+            // One big four-point star and three small ones: the "sparkles".
+            sparkle(canvas, gx(10.0), gy(10.5), gr(6.2), color);
+            sparkle(canvas, gx(17.5), gy(7.0), gr(2.6), color);
+            sparkle(canvas, gx(17.0), gy(16.5), gr(2.0), color);
+            sparkle(canvas, gx(6.0), gy(17.5), gr(1.6), color);
+        }
+    }
+}
+
+/// A four point star, the usual assistant glyph.
+fn sparkle(canvas: &mut Canvas, cx: f32, cy: f32, radius: f32, color: Rgba) {
+    let mut builder = tiny_skia::PathBuilder::new();
+    builder.move_to(cx, cy - radius);
+    builder.quad_to(cx + radius * 0.18, cy - radius * 0.18, cx + radius, cy);
+    builder.quad_to(cx + radius * 0.18, cy + radius * 0.18, cx, cy + radius);
+    builder.quad_to(cx - radius * 0.18, cy + radius * 0.18, cx - radius, cy);
+    builder.quad_to(cx - radius * 0.18, cy - radius * 0.18, cx, cy - radius);
+    builder.close();
+    if let Some(path) = builder.finish() {
+        canvas.fill_path(&path, color);
     }
 }
 

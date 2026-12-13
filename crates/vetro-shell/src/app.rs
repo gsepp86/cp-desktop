@@ -15,14 +15,15 @@ enum SurfaceSlot {
     Start,
     Calendar,
     Preview,
+    Assistant,
 }
 use chrono::{Datelike, Local, NaiveDateTime, Timelike};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant, SystemTime};
-use vetro_calendar::nlp::parse_quick_add;
-use vetro_calendar::store::CalendarStore;
+use vetro_calendar::nlp::parse_quick_add;use vetro_calendar::store::CalendarStore;
 use vetro_calendar::AlarmScheduler;
 use vetro_core::apps::{self, AppEntry};
+use vetro_core::assistant::{self, Intent};
 use vetro_core::config::{Config, PanelPosition};
 use vetro_core::gesture::{action_for, Direction, GestureEvent};
 use vetro_core::ipc::{self, Command as IpcCommand, Event as IpcEvent};
@@ -30,6 +31,7 @@ use vetro_core::power::{PowerAction, PowerManager};
 use vetro_core::theme::Theme;
 use vetro_core::{tr, Lang};
 use vetro_ui::calendar_view::{self, CalendarAction, CalendarState};
+use vetro_ui::assistant_view::{self, AssistantAction, AssistantState};
 use vetro_ui::panel::{self, PanelAction, PanelState, TaskItem};
 use vetro_ui::screensaver::{self, SaverState};
 use vetro_ui::settings_view::{SettingsEvent, SettingsPage, SettingsState};
@@ -65,6 +67,8 @@ pub struct Shell {
     calendar_id: Option<SurfaceId>,
     preview_id: Option<SurfaceId>,
     preview_tasks: Vec<(u64, Option<tiny_skia::Pixmap>)>,
+    assistant_id: Option<SurfaceId>,
+    assistant: AssistantState,
     hover_since: Option<(u64, Instant)>,
     ipc: Option<IpcServer>,
     started: Instant,
@@ -132,6 +136,8 @@ impl Shell {
             calendar_id: None,
             preview_id: None,
             preview_tasks: Vec::new(),
+            assistant_id: None,
+            assistant: AssistantState::default(),
             hover_since: None,
             ipc: None,
             started: Instant::now(),
@@ -219,6 +225,7 @@ impl Shell {
             SurfaceSlot::Start => self.start_id.take(),
             SurfaceSlot::Calendar => self.calendar_id.take(),
             SurfaceSlot::Preview => self.preview_id.take(),
+            SurfaceSlot::Assistant => self.assistant_id.take(),
         };
         if let Some(surface) = id {
             self.platform.destroy_surface(surface);
@@ -231,6 +238,7 @@ impl Shell {
             SurfaceSlot::Start => self.start_id.is_some(),
             SurfaceSlot::Calendar => self.calendar_id.is_some(),
             SurfaceSlot::Preview => self.preview_id.is_some(),
+            SurfaceSlot::Assistant => self.assistant_id.is_some(),
         }
     }
 
@@ -396,6 +404,161 @@ impl Shell {
             }
         }
         eprintln!("vetro: no compositor answered for workspace {target}");
+    }
+
+    fn toggle_assistant(&mut self) -> Result<(), String> {
+        if self.assistant_id.is_some() {
+            self.close(SurfaceSlot::Assistant);
+            return Ok(());
+        }
+        self.close(SurfaceSlot::Start);
+        self.close(SurfaceSlot::Calendar);
+        self.assistant.lang = self.lang;
+        self.assistant.anim = 0.0;
+        let layout = panel::layout(
+            self.screen.0,
+            self.config.panel.height,
+            &self.panel_state,
+            &self.config,
+        );
+        let offset = layout.tray.center_x() + 12.0 - self.screen.0 / 2.0;
+        let spec = SurfaceSpec::flyout(
+            assistant_view::WIDTH,
+            assistant_view::HEIGHT,
+            self.config.panel.height,
+            offset,
+        );
+        let id = self.make_flyout(spec)?;
+        self.assistant_id = Some(id);
+        Ok(())
+    }
+
+    /// Run an intent on the device first; the model only sees questions.
+    fn run_intent(&mut self, intent: Intent) {
+        match intent {
+            Intent::Time => {
+                let now = Local::now();
+                self.assistant.answer = Some(format!(
+                    "{}\n{}",
+                    now.format("%H:%M"),
+                    now.format("%A %-d %B %Y")
+                ));
+                self.assistant.thinking = false;
+                self.assistant.source = Some(tr(self.lang, "ai.offline").to_string());
+            }
+            Intent::Date => {
+                let now = Local::now();
+                self.assistant.answer = Some(now.format("%A %-d %B %Y").to_string());
+                self.assistant.thinking = false;
+                self.assistant.source = Some(tr(self.lang, "ai.offline").to_string());
+            }
+            Intent::OpenApp(name) => {
+                let lower = name.to_lowercase();
+                let found = self.apps.iter().position(|app| {
+                    let app_name = app.name.to_lowercase();
+                    app_name.contains(&lower) || lower.contains(&app_name)
+                });
+                match found {
+                    Some(index) => {
+                        let launched = self.apps[index].launch();
+                        self.assistant.answer = Some(match launched {
+                            Ok(()) => format!("▶ {}", self.apps[index].name),
+                            Err(err) => err,
+                        });
+                    }
+                    None => {
+                        self.assistant.answer = Some(format!("{}: {name}", tr(self.lang, "shell.empty")))
+                    }
+                }
+                self.assistant.thinking = false;
+            }
+            Intent::AddEvent(text) => {
+                let now = Local::now().naive_local();
+                let quick = parse_quick_add(&text, now);
+                if let Some(start) = quick.start {
+                    let id = self.store.add_from_quick_add(
+                        &quick,
+                        now,
+                        self.config.calendar.default_reminder_min,
+                    );
+                    self.after_calendar_change();
+                    self.assistant.answer = Some(format!(
+                        "✓ {} · {}",
+                        quick.title,
+                        start.format("%a %-d %b %H:%M")
+                    ));
+                    let _ = id;
+                } else {
+                    self.assistant.answer = Some(text);
+                }
+                self.assistant.thinking = false;
+            }
+            Intent::AddReminder(text) => {
+                self.store.add_reminder(
+                    text.clone(),
+                    None,
+                    self.config.calendar.default_reminder_min,
+                );
+                self.after_calendar_change();
+                self.assistant.answer = Some(format!("✓ {text}"));
+                self.assistant.thinking = false;
+            }
+            Intent::Volume(percent) => {
+                set_volume(&self.config.sound.mixer, percent);
+                self.assistant.answer = Some(format!("♪ {percent}%"));
+                self.assistant.thinking = false;
+            }
+            Intent::Mute(_) => {
+                toggle_mute(&self.config.sound.mixer);
+                self.assistant.answer = Some("♪".to_string());
+                self.assistant.thinking = false;
+            }
+            Intent::Lock => {
+                let _ = Command::new("loginctl").arg("lock-session").status();
+                self.close(SurfaceSlot::Assistant);
+            }
+            Intent::Screensaver => {
+                self.close(SurfaceSlot::Assistant);
+                self.run_screensaver("clock");
+            }
+            Intent::Settings(page) => {
+                self.spawn_sidecar("cpdesktop-settings", &["--page", &page]);
+                self.close(SurfaceSlot::Assistant);
+            }
+            Intent::Search(query) => {
+                if query == "calendar" {
+                    self.close(SurfaceSlot::Assistant);
+                    let _ = self.open_calendar();
+                } else {
+                    self.close(SurfaceSlot::Assistant);
+                    let _ = self.open_start();
+                    startmenu::set_query(&mut self.start, &self.apps, query);
+                }
+            }
+            Intent::Question(question) => {
+                // The only case that leaves the device. It is a blocking HTTP
+                // call, so it runs after the frame is presented, never inside
+                // it, and only when the assistant is enabled.
+                if question.trim().is_empty() {
+                    self.assistant.thinking = false;
+                    return;
+                }
+                if !self.config.assistant.enabled {
+                    self.assistant
+                        .show_error(tr(self.lang, "ai.disabled").to_string());
+                    return;
+                }
+                match assistant::ask(&self.config.assistant, &question) {
+                    Ok(reply) => {
+                        if self.config.assistant.speak {
+                            assistant::speak(&reply.text);
+                        }
+                        self.assistant.show_reply(&reply);
+                    }
+                    Err(err) => self.assistant.show_error(err),
+                }
+            }
+        }
     }
 
     fn update_clock(&mut self, now: NaiveDateTime) {
@@ -805,6 +968,9 @@ impl Shell {
             }
             Some(PanelAction::ShowDesktop) => self.platform.show_desktop(),
             Some(PanelAction::Workspace(index)) => self.switch_workspace(index),
+            Some(PanelAction::Assistant) => {
+                let _ = self.toggle_assistant();
+            }
             Some(PanelAction::NewInstance) | Some(PanelAction::TaskView) | Some(PanelAction::Tray) => {}
             None => {}
         }
@@ -885,6 +1051,17 @@ impl Shell {
             };
             if let Some(action) = action {
                 self.run_calendar_action(action);
+            }
+            return;
+        }
+        if self.assistant_id == Some(id) {
+            self.assistant.anim = (self.assistant.anim + 0.18).min(1.0);
+            let asked = {
+                let ui = &mut self.entries[index].ui;
+                assistant_view::draw(ui, &mut self.assistant)
+            };
+            if asked {
+                self.assistant.thinking = true;
             }
             return;
         }
@@ -1071,6 +1248,24 @@ impl Shell {
     }
 
     fn handle_key(&mut self, id: SurfaceId, key: vetro_core::KeyPress) {
+        if self.assistant_id == Some(id) {
+            match assistant_view::handle_key(&mut self.assistant, key) {
+                Some(AssistantAction::Ask(question)) => {
+                    // The intent parser runs first: common requests never
+                    // leave the machine.
+                    let intent = vetro_core::assistant::parse_intent(&question, self.lang);
+                    if let Intent::Question(_) = intent {
+                        self.assistant.thinking = true;
+                        self.run_intent(intent);
+                    } else {
+                        self.run_intent(intent);
+                    }
+                }
+                Some(AssistantAction::Close) => self.close(SurfaceSlot::Assistant),
+                None => {}
+            }
+            return;
+        }
         if self.start_id == Some(id) {
             let action = startmenu::handle_key(
                 &mut self.start,
@@ -1123,6 +1318,7 @@ impl Shell {
         if key.pressed && key.keysym == sym::ESCAPE {
             self.close(SurfaceSlot::Start);
             self.close(SurfaceSlot::Calendar);
+            self.close(SurfaceSlot::Assistant);
             self.close_preview();
         }
     }
@@ -1200,6 +1396,70 @@ fn glyph_for(categories: &[String]) -> Icon {
         return icon;
     }
     Icon::Grid
+}
+
+/// Route a volume change to the configured mixer, or the one that is installed.
+fn set_volume(mixer: &str, percent: u8) {
+    let value = percent.min(100);
+    let prefer_wpctl = mixer.is_empty() || mixer.eq_ignore_ascii_case("wpctl");
+    let attempts: [(&str, [&str; 5]); 2] = if prefer_wpctl {
+        [
+            ("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", "0.0", ""]),
+            ("pactl", ["set-sink-volume", "@DEFAULT_SINK@", "0", ""]),
+        ]
+    } else {
+        [
+            ("pactl", ["set-sink-volume", "@DEFAULT_SINK@", "0", ""]),
+            ("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", "0.0", ""]),
+        ]
+    };
+    let value_text = if prefer_wpctl {
+        format!("{:.2}", value as f32 / 100.0)
+    } else {
+        format!("{value}%")
+    };
+    for (program, args) in attempts {
+        let mut args: Vec<&str> = args.iter().copied().filter(|a| !a.is_empty()).collect();
+        if args.len() >= 3 {
+            args[2] = &value_text;
+        }
+        if Command::new(program)
+            .args(&args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+        {
+            return;
+        }
+    }
+    eprintln!("vetro: no mixer answered (wpctl or pactl)");
+}
+
+fn toggle_mute(mixer: &str) {
+    let first = if mixer.eq_ignore_ascii_case("pactl") {
+        ("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+    } else {
+        ("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+    };
+    let second = if first.0 == "pactl" {
+        ("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+    } else {
+        ("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+    };
+    for (program, args) in [first, second] {
+        if Command::new(program)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+        {
+            return;
+        }
+    }
 }
 
 /// Read the battery from sysfs; `None` on desktops.

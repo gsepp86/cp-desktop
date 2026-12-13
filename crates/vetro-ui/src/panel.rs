@@ -29,6 +29,8 @@ pub enum PanelAction {
     ShowDesktop,
     TaskView,
     Tray,
+    /// Open the assistant flyout.
+    Assistant,
     /// Switch to the virtual desktop at this (zero-based) index.
     Workspace(u8),
 }
@@ -56,6 +58,8 @@ pub struct PanelState {
     pub workspaces: u8,
     pub active_workspace: u8,
     pub show_workspaces: bool,
+    /// Highlight the assistant button while its flyout is open.
+    pub assistant_open: bool,
 }
 
 impl Default for PanelState {
@@ -80,6 +84,7 @@ impl Default for PanelState {
             workspaces: 4,
             active_workspace: 0,
             show_workspaces: true,
+            assistant_open: false,
         }
     }
 }
@@ -265,6 +270,27 @@ pub fn draw(ui: &mut Ui, state: &PanelState, cfg: &Config) -> Option<PanelAction
 
     // Tray.
     let mut tray_x = layout.tray.x;
+    // The assistant sits first in the tray: sparkles, like Siri's button.
+    let assistant = Rect::new(tray_x, layout.tray.y, 26.0, height);
+    let id = hit_id(6);
+    if ui.is_hovered(id) || state.assistant_open {
+        ui.canvas
+            .fill_round(assistant.inset_xy(-2.0, 6.0), theme.radius, theme.surface_hover);
+    }
+    if let Some(box_) = assistant.square_centered(17.0) {
+        icons::draw_with(
+            &mut ui.canvas,
+            Icon::Assistant,
+            box_,
+            theme.text,
+            theme.accent,
+        );
+    }
+    ui.hit(id, assistant, Cursor::Pointer);
+    if ui.is_clicked(id) {
+        action = Some(PanelAction::Assistant);
+    }
+    tray_x += 28.0;
     if cfg.panel.show_network {
         let icon = if state.wiring { Icon::Monitor } else if state.network { Icon::Wifi } else { Icon::WifiOff };
         let box_ = Rect::new(tray_x, layout.tray.y, 24.0, height);

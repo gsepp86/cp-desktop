@@ -181,13 +181,81 @@ impl Theme {
         }
     }
 
+    /// The macOS look: translucent vibrancy greys, calm blue accent, 10 px
+    /// rounded controls and slightly larger type. Same renderer, different
+    /// tokens — menus, panel and settings all follow.
+    pub fn macos(dark: bool) -> Theme {
+        if dark {
+            Theme {
+                dark: true,
+                accent: Rgba::rgb(0x0a, 0x84, 0xff),
+                accent_hover: Rgba::rgb(0x40, 0x9d, 0xff),
+                accent_pressed: Rgba::rgb(0x00, 0x6f, 0xdb),
+                on_accent: Rgba::WHITE,
+                // Window vibrancy: a light translucent grey over a dim
+                // desktop, not the flat Windows 11 charcoal.
+                surface: Rgba::rgba(0x1e, 0x1e, 0x20, 0xe6),
+                surface_alt: Rgba::rgba(0x2c, 0x2c, 0x2e, 0xff),
+                surface_hover: Rgba::rgba(0x3a, 0x3a, 0x3c, 0xff),
+                surface_pressed: Rgba::rgba(0x48, 0x48, 0x4a, 0xff),
+                flyout: Rgba::rgba(0x24, 0x24, 0x26, 0xf0),
+                stroke: Rgba::rgba(0xff, 0xff, 0xff, 0x1a),
+                stroke_strong: Rgba::rgba(0xff, 0xff, 0xff, 0x2e),
+                text: Rgba::rgb(0xf5, 0xf5, 0xf7),
+                text_secondary: Rgba::rgba(0xf5, 0xf5, 0xf7, 0xb3),
+                text_disabled: Rgba::rgba(0xf5, 0xf5, 0xf7, 0x66),
+                danger: Rgba::rgb(0xff, 0x45, 0x3a),
+                success: Rgba::rgb(0x30, 0xd1, 0x58),
+                warning: Rgba::rgb(0xff, 0x9f, 0x0a),
+                shadow: Rgba::rgba(0, 0, 0, 0x73),
+                radius: 10.0,
+                radius_lg: 14.0,
+                animations: true,
+                speed: 1.0,
+                transparency: 0.22,
+                icons: crate::config::IconStyle::Fluent,
+            }
+        } else {
+            Theme {
+                dark: false,
+                accent: Rgba::rgb(0x00, 0x7a, 0xff),
+                accent_hover: Rgba::rgb(0x33, 0x94, 0xff),
+                accent_pressed: Rgba::rgb(0x00, 0x62, 0xcc),
+                on_accent: Rgba::WHITE,
+                surface: Rgba::rgba(0xf2, 0xf2, 0xf5, 0xf0),
+                surface_alt: Rgba::rgba(0xff, 0xff, 0xff, 0xff),
+                surface_hover: Rgba::rgba(0xe8, 0xe8, 0xec, 0xff),
+                surface_pressed: Rgba::rgba(0xd8, 0xd8, 0xdd, 0xff),
+                flyout: Rgba::rgba(0xf7, 0xf7, 0xfa, 0xf5),
+                stroke: Rgba::rgba(0, 0, 0, 0x18),
+                stroke_strong: Rgba::rgba(0, 0, 0, 0x30),
+                text: Rgba::rgb(0x1d, 0x1d, 0x1f),
+                text_secondary: Rgba::rgba(0x1d, 0x1d, 0x1f, 0x99),
+                text_disabled: Rgba::rgba(0x1d, 0x1d, 0x1f, 0x4d),
+                danger: Rgba::rgb(0xd7, 0x00, 0x15),
+                success: Rgba::rgb(0x1a, 0x8f, 0x2e),
+                warning: Rgba::rgb(0xb2, 0x5c, 0x00),
+                shadow: Rgba::rgba(0, 0, 0, 0x40),
+                radius: 10.0,
+                radius_lg: 14.0,
+                animations: true,
+                speed: 1.0,
+                transparency: 0.22,
+                icons: crate::config::IconStyle::Fluent,
+            }
+        }
+    }
+
     pub fn from_config(cfg: &Config) -> Theme {
         let dark = match cfg.theme.mode {
             ThemeMode::Dark => true,
             ThemeMode::Light => false,
             ThemeMode::Auto => detect_dark(),
         };
-        let mut theme = Theme::windows11(dark);
+        let mut theme = match cfg.theme.style {
+            crate::config::ThemeStyle::Windows11 => Theme::windows11(dark),
+            crate::config::ThemeStyle::MacOs => Theme::macos(dark),
+        };
         if let Some(accent) = Rgba::from_hex(&cfg.theme.accent) {
             theme.accent = accent;
             theme.accent_hover = accent.mix(Rgba::WHITE, 0.18);
