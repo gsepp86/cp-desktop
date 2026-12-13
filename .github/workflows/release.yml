@@ -63,7 +63,7 @@ jobs:
               VERSION="v0.1.0"
             fi
           fi
-          NAME="cpdesktop-${VERSION}-x86_64-linux"
+          NAME="cp-desktop-${VERSION}-x86_64-linux"
           mkdir -p "dist/$NAME"
           cp target/release/cpdesktop-panel target/release/cpdesktop-settings \
              target/release/cpdesktop-calendar target/release/cpdesktop-screensaver \
