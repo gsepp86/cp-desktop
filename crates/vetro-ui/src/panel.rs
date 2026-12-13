@@ -227,7 +227,7 @@ pub fn draw(ui: &mut Ui, state: &PanelState, cfg: &Config) -> Option<PanelAction
             2.0,
             color,
         );
-        ui.hit(id, rect, Cursor::Pointer);
+        ui.hit(id, *rect, Cursor::Pointer);
         if ui.is_clicked(id) {
             action = Some(PanelAction::Workspace(index as u8));
         }
