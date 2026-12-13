@@ -80,7 +80,7 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
-          name: Vetro ${{ env.TAG }}
+          name: CP-Desktop ${{ env.TAG }}
           generate_release_notes: true
           files: ${{ env.ARCHIVE }}
           body: |
