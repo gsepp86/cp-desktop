@@ -11,9 +11,9 @@
 
 ## Italiano
 
-CP-Desktop è un *desktop environment* leggero: un pannello, **due** menù Start
-(a griglia e minimale), **due temi** (Classico e Fluido), un pannello impostazioni
-bilingue con 12 sezioni, un **assistente online gratuito**, un **App Store**
+CP-Desktop è un *desktop environment* leggero: un pannello, **tre** menù Start
+(a griglia, minimale e Launchpad), **due temi** (Classico e Fluido), un pannello impostazioni
+bilingue con 13 sezioni, un **assistente online gratuito**, un **App Store**
 minimale, un'**installer** che consiglia le app che completano il desktop, sfondi
 che ruotano, un calendario con promemoria e allarmi, un salvaschermo e il
 risparmio energetico.
@@ -37,8 +37,8 @@ openbox, i3). Dettagli in [docs/INSTALL.md](docs/INSTALL.md).
 | Componente | Binario | Cosa fa |
 |---|---|---|
 | Pannello | `cpdesktop-panel` | Barra centrata, icone delle app, striscia dei desktop, orologio, miniature al passaggio, pulsante assistente |
-| Menù Start | *(dentro il pannello)* | Due stili: **griglia** oppure **minimale** con categorie, app e preferite in basso; entrambi si aprono agganciati alla barra |
-| Impostazioni | `cpdesktop-settings` | 12 sezioni, italiano e inglese |
+| Menù Start | *(dentro il pannello)* | Tre stili: **griglia**, **minimale** e **Launchpad** (icone a pagine e cestino per disinstallare); il tema macOS li stacca dalla barra |
+| Impostazioni | `cpdesktop-settings` | 13 sezioni (con **Applicazioni** per disinstallare e **Stampanti**), italiano e inglese |
 | Assistente | *(dentro il pannello)* | Intent sul dispositivo, poi il modello scelto in base alla domanda |
 | App Store | `cpdesktop-store` | Catalogo Flatpak/Snap/nativo, categorie, anteprima, formato preferito |
 | Installer | `cpdesktop-setup` | Le app che completano il desktop, con alternative selezionabili e modificabili |
@@ -173,9 +173,10 @@ finito:
 ## English
 
 CP-Desktop is a lightweight desktop environment for Linux: a centred taskbar with
-hover previews, **two** start menu styles (a grid, or a minimal menu with
-categories and a favourites strip), **two** themes (Classic and Fluid), a bilingual
-twelve-page settings window, a **free assistant**, a minimal **App Store**, a
+hover previews, **three** start menu styles (a grid, a minimal menu with
+categories and a favourites strip, and the macOS Launchpad with a trash that
+uninstalls apps), **two** themes (Classic and Fluid), a bilingual thirteenth-page
+settings window, a **free assistant**, a minimal **App Store**, a
 first-run **installer** that suggests the apps that complete the desktop, rotating
 wallpapers, a calendar with reminders and alarms, a screensaver and a power-saving
 ladder.

@@ -24,7 +24,7 @@ use vetro_calendar::nlp::parse_quick_add;use vetro_calendar::store::CalendarStor
 use vetro_calendar::AlarmScheduler;
 use vetro_core::apps::{self, AppEntry};
 use vetro_core::assistant::{self, Intent};
-use vetro_core::config::{Config, PanelPosition};
+use vetro_core::config::{Config, PanelPosition, ThemeStyle};
 use vetro_core::gesture::{action_for, Direction, GestureEvent};
 use vetro_core::ipc::{self, Command as IpcCommand, Event as IpcEvent};
 use vetro_core::power::{PowerAction, PowerManager};
@@ -259,13 +259,19 @@ impl Shell {
         );
         let offset = layout.start.center_x() - self.screen.0 / 2.0;
         let (width, height) = startmenu::size(self.config.panel.start_menu);
-        // margin_bottom is the panel height exactly: the flyout touches the bar.
+        // The macOS theme floats the menu above the bar; every other style
+        // starts exactly where the bar ends, with no overlap.
+        let gap = match self.config.theme.style {
+            ThemeStyle::MacOs => 10.0,
+            ThemeStyle::Windows11 => 0.0,
+        };
         let spec = SurfaceSpec::flyout(
             width,
             height,
-            self.config.panel.height,
+            self.config.panel.height + gap,
             offset,
         );
+        self.start.detached = gap > 0.0;
         let id = self.make_flyout(spec)?;
         self.start_id = Some(id);
         self.start.anim = 0.0;
@@ -701,6 +707,20 @@ impl Shell {
         }
     }
 
+    /// Re-read the application catalog after an app was installed or removed.
+    fn reload_apps(&mut self) {
+        self.apps = apps::load_all();
+        self.icons = AppIcons::new();
+        startmenu::refresh(&mut self.start, &self.apps);
+        self.start.pinned = self
+            .config
+            .panel
+            .pinned
+            .iter()
+            .filter_map(|id| self.apps.iter().position(|app| app.id.eq_ignore_ascii_case(id)))
+            .collect();
+    }
+
     fn reload_if_changed(&mut self) {
         let config_path = Config::path();
         let mtime = file_mtime(&config_path);
@@ -856,6 +876,10 @@ impl Shell {
                     entry.ui.theme = self.theme.clone();
                 }
                 self.rebuild_panel().ok();
+                IpcEvent::Ok
+            }
+            IpcCommand::ReloadApps => {
+                self.reload_apps();
                 IpcEvent::Ok
             }
             IpcCommand::Quit => {
@@ -1147,6 +1171,24 @@ impl Shell {
                 self.close(SurfaceSlot::Start);
             }
             StartAction::NewInstance(_) => {}
+            StartAction::Uninstall(indices) => {
+                for index in indices {
+                    let Some(app) = self.apps.get(index) else {
+                        continue;
+                    };
+                    match apps::uninstall(app) {
+                        Ok(name) => eprintln!("vetro: {name} removed"),
+                        Err(err) => eprintln!("vetro: cannot remove {}: {err}", app.name),
+                    }
+                }
+                // The catalog changed: reload it and rebuild the pinned strip.
+                self.reload_apps();
+                self.startmenu_home();
+                self.start.trash.clear();
+                self.start.editing = false;
+                self.start.trash_open = false;
+                self.start.page = 0;
+            }
             StartAction::OpenSettings => {
                 self.spawn_sidecar("cpdesktop-settings", &["--page", "system"]);
                 self.close(SurfaceSlot::Start);
@@ -1626,6 +1668,7 @@ pub fn settings_event_name(event: &SettingsEvent) -> &'static str {
         SettingsEvent::Close => "close",
         SettingsEvent::RefreshDevices => "refresh-devices",
         SettingsEvent::OpenUrl(_) => "open-url",
+        SettingsEvent::Uninstall(_) => "uninstall",
     }
 }
 

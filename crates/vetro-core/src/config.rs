@@ -241,8 +241,8 @@ pub enum PanelPosition {
     Top,
 }
 
-/// How the start menu is laid out. Both open attached to the bar; only the
-/// contents differ.
+/// How the start menu is laid out. Windows and Whisker open attached to the
+/// bar; the macOS theme lifts every flyout by a small gap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StartMenuStyle {
@@ -251,6 +251,28 @@ pub enum StartMenuStyle {
     /// Two columns: categories on the left, apps on the right, favourites in a
     /// strip at the bottom. The whisker menu, made minimal.
     Whisker,
+    /// The macOS Launchpad: icon pages, search on top, page dots and a trash
+    /// can that uninstalls the apps you put in it.
+    Launchpad,
+}
+
+impl StartMenuStyle {
+    pub fn id(self) -> &'static str {
+        match self {
+            StartMenuStyle::Windows => "windows",
+            StartMenuStyle::Whisker => "whisker",
+            StartMenuStyle::Launchpad => "launchpad",
+        }
+    }
+
+    /// The style the settings window shows next.
+    pub fn next(self) -> StartMenuStyle {
+        match self {
+            StartMenuStyle::Windows => StartMenuStyle::Whisker,
+            StartMenuStyle::Whisker => StartMenuStyle::Launchpad,
+            StartMenuStyle::Launchpad => StartMenuStyle::Windows,
+        }
+    }
 }
 
 /// How the shell draws its glyphs. `Fluent` is the Windows 11 look, `Outline`

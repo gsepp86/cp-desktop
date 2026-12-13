@@ -72,12 +72,33 @@ fn run(page: SettingsPage) -> Result<(), String> {
                 SettingsEvent::OpenUrl(url) => {
                     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
                 }
+                SettingsEvent::Uninstall(id) => {
+                    // Flatpak/Snap when they own the app, otherwise a hidden
+                    // menu entry; either way the list is read again.
+                    let app = state.apps.iter().find(|app| app.id == id).cloned();
+                    match app {
+                        Some(app) => {
+                            state.status = match vetro_core::apps::uninstall(&app) {
+                                Ok(name) => format!("{} — {}", name, vetro_core::tr(state.lang, "launchpad.removed")),
+                                Err(err) => err,
+                            };
+                        }
+                        None => state.status = String::new(),
+                    }
+                    state.refresh_apps();
+                    // The start menu lives in the panel: tell it to re-read the
+                    // catalog so the removed app disappears at once.
+                    send_detached(Command::ReloadApps);
+                }
             }
         }
 
-        // Read the hardware the first time the devices page is opened.
+        // Read the hardware and the catalogue the first time a page opens.
         if state.page == SettingsPage::Devices && !state.devices_loaded {
             state.refresh_devices();
+        }
+        if state.page == SettingsPage::Apps && !state.apps_loaded {
+            state.refresh_apps();
         }
 
         let timeout = if ui.hover.is_some() || ui.pressed.is_some() {
@@ -126,6 +147,7 @@ fn run(page: SettingsPage) -> Result<(), String> {
 fn page_title(page: SettingsPage) -> &'static str {
     match page {
         SettingsPage::System => "System",
+        SettingsPage::Apps => "Applications",
         SettingsPage::Personalization => "Appearance",
         SettingsPage::Gestures => "Gestures",
         SettingsPage::Devices => "Devices",

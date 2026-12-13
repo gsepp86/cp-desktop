@@ -1,184 +1,239 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" font-family="Inter, SF Pro, Segoe UI, Helvetica, Arial, sans-serif">
   <defs>
     <linearGradient id="wall" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0d1626"/>
       <stop offset="0.45" stop-color="#16233b"/>
       <stop offset="1" stop-color="#2a1c3a"/>
     </linearGradient>
-    <linearGradient id="mica" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2f2f33" stop-opacity="0.97"/>
-      <stop offset="1" stop-color="#26262a" stop-opacity="0.97"/>
+    <linearGradient id="vib" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#242426" stop-opacity="0.97"/>
+      <stop offset="1" stop-color="#1e1e20" stop-opacity="0.97"/>
     </linearGradient>
-    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#313135"/>
-      <stop offset="1" stop-color="#28282c"/>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#242427" stop-opacity="0.97"/>
+      <stop offset="1" stop-color="#1c1c1f" stop-opacity="0.97"/>
     </linearGradient>
     <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="18"/>
+      <feGaussianBlur stdDeviation="22"/>
     </filter>
   </defs>
 
   <!-- wallpaper -->
   <rect width="1280" height="720" fill="url(#wall)"/>
-  <circle cx="980" cy="240" r="260" fill="#4cc2ff" opacity="0.10" filter="url(#soft)"/>
-  <circle cx="320" cy="520" r="240" fill="#8b5cf6" opacity="0.10" filter="url(#soft)"/>
+  <circle cx="1020" cy="200" r="250" fill="#0a84ff" opacity="0.16" filter="url(#soft)"/>
+  <circle cx="300" cy="560" r="230" fill="#ff375f" opacity="0.10" filter="url(#soft)"/>
 
   <!-- desktop icons -->
   <g opacity="0.9">
-    <rect x="48" y="48" width="44" height="44" rx="10" fill="#3b82f6" opacity="0.85"/>
-    <rect x="48" y="140" width="44" height="44" rx="10" fill="#10b981" opacity="0.85"/>
-    <rect x="48" y="232" width="44" height="44" rx="10" fill="#f59e0b" opacity="0.85"/>
+    <rect x="40" y="40" width="44" height="44" rx="11" fill="#3b82f6" opacity="0.85"/>
+    <rect x="40" y="128" width="44" height="44" rx="11" fill="#10b981" opacity="0.85"/>
+    <rect x="40" y="216" width="44" height="44" rx="11" fill="#f59e0b" opacity="0.85"/>
   </g>
 
-  <!-- open window: files -->
+  <!-- Launchpad: floats 10 px above the bar (bar top 672, card bottom 662) -->
   <g>
-    <rect x="250" y="90" width="640" height="400" rx="14" fill="#1e1e22" opacity="0.96"/>
-    <rect x="250" y="90" width="640" height="46" rx="14" fill="#2a2a2f"/>
-    <rect x="250" y="120" width="640" height="16" fill="#2a2a2f"/>
-    <circle cx="274" cy="113" r="6" fill="#ff5f57"/>
-    <circle cx="294" cy="113" r="6" fill="#febc2e"/>
-    <circle cx="314" cy="113" r="6" fill="#28c840"/>
-    <text x="560" y="118" fill="#d0d0d6" font-size="13" text-anchor="middle">File — Home</text>
-    <g fill="#232327">
-      <rect x="266" y="150" width="150" height="320" rx="10"/>
-      <rect x="432" y="150" width="442" height="320" rx="10"/>
-    </g>
-    <g fill="#4cc2ff" opacity="0.9">
-      <rect x="282" y="168" width="10" height="10" rx="2"/>
-      <rect x="282" y="196" width="10" height="10" rx="2"/>
-      <rect x="282" y="224" width="10" height="10" rx="2"/>
-    </g>
-    <g fill="#8e8e96" font-size="12">
-      <text x="304" y="177">Home</text>
-      <text x="304" y="205">Documents</text>
-      <text x="304" y="233">Pictures</text>
-    </g>
-    <g fill="#2f2f34">
-      <rect x="448" y="166" width="196" height="120" rx="10"/>
-      <rect x="660" y="166" width="196" height="120" rx="10"/>
-      <rect x="448" y="300" width="196" height="120" rx="10"/>
-      <rect x="660" y="300" width="196" height="120" rx="10"/>
-    </g>
-  </g>
+    <rect x="196" y="108" width="900" height="560" rx="16" fill="#000000" opacity="0.45" filter="url(#soft)"/>
+    <rect x="190" y="102" width="900" height="560" rx="14" fill="url(#vib)" stroke="#ffffff" stroke-opacity="0.12"/>
 
-  <!-- start menu -->
-  <g>
-    <rect x="336" y="30" width="600" height="600" rx="16" fill="url(#mica)" stroke="#ffffff" stroke-opacity="0.10"/>
-    <rect x="360" y="54" width="552" height="38" rx="10" fill="#3a3a3f"/>
-    <circle cx="382" cy="73" r="5" fill="none" stroke="#b8b8c0" stroke-width="2"/>
-    <line x1="386" y1="77" x2="392" y2="83" stroke="#b8b8c0" stroke-width="2" stroke-linecap="round"/>
-    <text x="404" y="78" fill="#8c8c94" font-size="13">Search apps, settings, or type “domani 15:00 dentista”</text>
+    <!-- search, centred -->
+    <rect x="470" y="124" width="340" height="30" rx="9" fill="#2c2c2e" stroke="#ffffff" stroke-opacity="0.08"/>
+    <circle cx="487" cy="139" r="5" fill="none" stroke="#b8b8c0" stroke-width="1.6"/>
+    <line x1="491" y1="143" x2="496" y2="148" stroke="#b8b8c0" stroke-width="1.6" stroke-linecap="round"/>
+    <text x="506" y="143" fill="#8c8c94" font-size="12.5">Cerca app</text>
 
-    <text x="360" y="122" fill="#b8b8c0" font-size="12">Pinned</text>
-
-    <!-- pinned tiles -->
+    <!-- page 1: 7 x 3 icons -->
     <g>
-      <rect x="360" y="136" width="86" height="86" rx="10" fill="#3a3a3f"/>
-      <circle cx="403" cy="170" r="15" fill="#4cc2ff"/>
-      <text x="403" y="204" fill="#e8e8ee" font-size="11" text-anchor="middle">Firefox</text>
+      <!-- row 1 -->
+      <g>
+        <circle cx="276" cy="206" r="24" fill="#ff7139"/>
+        <circle cx="276" cy="206" r="13" fill="none" stroke="#ffd7a8" stroke-width="3"/>
+        <text x="276" y="270" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Firefox</text>
+      </g>
+      <g>
+        <rect x="362" y="178" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <path d="M372 200h20l8 8h26v30h-54z" fill="#f5c451"/>
+        <text x="398" y="270" fill="#f5f5f7" font-size="11.5" text-anchor="middle">File</text>
+      </g>
+      <g>
+        <rect x="483" y="178" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <rect x="495" y="192" width="48" height="42" rx="6" fill="#1b1b1f" stroke="#8e8e96" stroke-opacity="0.6"/>
+        <text x="501" y="216" fill="#6ccb5f" font-size="13">&gt;_</text>
+        <text x="519" y="270" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Terminale</text>
+      </g>
+      <g>
+        <rect x="604" y="178" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <text x="640" y="222" fill="#a78bfa" font-size="30" text-anchor="middle">◇</text>
+        <text x="640" y="270" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Code</text>
+      </g>
+      <g>
+        <rect x="725" y="178" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <rect x="737" y="192" width="48" height="44" rx="6" fill="#ffffff"/>
+        <rect x="737" y="192" width="48" height="13" rx="6" fill="#ff453a"/>
+        <text x="761" y="230" fill="#1d1d1f" font-size="18" text-anchor="middle">5</text>
+        <text x="761" y="270" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Calendario</text>
+      </g>
+      <g>
+        <rect x="846" y="178" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <rect x="858" y="198" width="48" height="32" rx="4" fill="#2c2c2e" stroke="#0a84ff" stroke-width="2"/>
+        <path d="M858 200l24 18 24-18" fill="none" stroke="#0a84ff" stroke-width="2"/>
+        <text x="882" y="270" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Posta</text>
+      </g>
+      <g>
+        <rect x="967" y="178" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <circle cx="1003" cy="214" r="20" fill="#fa2d48"/>
+        <path d="M1006 200v18a6 6 0 11-6-6" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+        <text x="1003" y="270" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Musica</text>
+      </g>
 
-      <rect x="454" y="136" width="86" height="86" rx="10" fill="#3a3a3f"/>
-      <rect x="480" y="155" width="30" height="24" rx="4" fill="#f5c451"/>
-      <text x="497" y="204" fill="#e8e8ee" font-size="11" text-anchor="middle">Files</text>
+      <!-- row 2 -->
+      <g>
+        <rect x="240" y="318" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <rect x="252" y="332" width="48" height="44" rx="6" fill="#0a84ff"/>
+        <circle cx="266" cy="346" r="5" fill="#ffe066"/>
+        <path d="M252 372l14-16 10 12 8-8 16 16z" fill="#ffffff" opacity="0.85"/>
+        <text x="276" y="410" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Foto</text>
+      </g>
+      <g>
+        <rect x="362" y="318" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <rect x="374" y="334" width="48" height="38" rx="6" fill="#1b1b1f" stroke="#8e8e96" stroke-opacity="0.5"/>
+        <path d="M394 344l16 10-16 10z" fill="#ff453a"/>
+        <text x="398" y="410" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Video</text>
+      </g>
+      <g>
+        <rect x="483" y="318" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <circle cx="519" cy="354" r="22" fill="#0a84ff"/>
+        <text x="519" y="362" fill="#ffffff" font-size="20" text-anchor="middle">A</text>
+        <text x="519" y="410" fill="#f5f5f7" font-size="11.5" text-anchor="middle">App Store</text>
+      </g>
+      <g>
+        <rect x="604" y="318" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <circle cx="640" cy="354" r="17" fill="none" stroke="#b8b8c0" stroke-width="4"/>
+        <circle cx="640" cy="354" r="6" fill="none" stroke="#b8b8c0" stroke-width="3"/>
+        <text x="640" y="410" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Impostazioni</text>
+      </g>
+      <g>
+        <rect x="725" y="318" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <rect x="739" y="332" width="44" height="44" rx="6" fill="#f7e9a0"/>
+        <g stroke="#8a7b2c" stroke-width="2" stroke-linecap="round">
+          <line x1="748" y1="346" x2="774" y2="346"/>
+          <line x1="748" y1="354" x2="774" y2="354"/>
+          <line x1="748" y1="362" x2="766" y2="362"/>
+        </g>
+        <text x="761" y="410" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Note</text>
+      </g>
+      <g>
+        <rect x="846" y="318" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <path d="M856 380l24-30 22 26-8 8h-34z" fill="#3a3a3c"/>
+        <path d="M866 378l14-16 8 10-10 12z" fill="#ffffff" opacity="0.8"/>
+        <text x="882" y="410" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Editor</text>
+      </g>
+      <g>
+        <rect x="967" y="318" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <path d="M985 372c0-10 8-16 18-16s18 6 18 16c0 12-18 22-18 22s-18-10-18-22z" fill="#2ec27e"/>
+        <circle cx="1003" cy="356" r="6" fill="#123c2b"/>
+        <text x="1003" y="410" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Mappe</text>
+      </g>
 
-      <rect x="548" y="136" width="86" height="86" rx="10" fill="#3a3a3f"/>
-      <rect x="575" y="155" width="30" height="26" rx="4" fill="#1b1b1f" stroke="#8e8e96"/>
-      <text x="591" y="204" fill="#e8e8ee" font-size="11" text-anchor="middle">Terminal</text>
-
-      <rect x="642" y="136" width="86" height="86" rx="10" fill="#3a3a3f"/>
-      <text x="685" y="176" fill="#a78bfa" font-size="24" text-anchor="middle">◇</text>
-      <text x="685" y="204" fill="#e8e8ee" font-size="11" text-anchor="middle">Code</text>
-
-      <rect x="736" y="136" width="86" height="86" rx="10" fill="#3a3a3f"/>
-      <rect x="762" y="156" width="32" height="24" rx="4" fill="#10b981"/>
-      <text x="779" y="204" fill="#e8e8ee" font-size="11" text-anchor="middle">Vetro</text>
-
-      <rect x="830" y="136" width="82" height="86" rx="10" fill="#3a3a3f"/>
-      <circle cx="871" cy="170" r="14" fill="#f59e0b"/>
-      <text x="871" y="204" fill="#e8e8ee" font-size="11" text-anchor="middle">Calendar</text>
+      <!-- row 3: the trash box covers the right side, so four icons -->
+      <g>
+        <rect x="240" y="458" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <rect x="252" y="472" width="48" height="44" rx="6" fill="#3a3a3c"/>
+        <g fill="#e8e8ee">
+          <rect x="260" y="480" width="10" height="7" rx="1.5"/>
+          <rect x="274" y="480" width="10" height="7" rx="1.5"/>
+          <rect x="260" y="491" width="10" height="7" rx="1.5"/>
+          <rect x="274" y="491" width="10" height="7" rx="1.5"/>
+        </g>
+        <text x="276" y="550" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Calcolatrice</text>
+      </g>
+      <g>
+        <rect x="362" y="458" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <rect x="374" y="474" width="48" height="40" rx="5" fill="#c98b2e"/>
+        <rect x="374" y="474" width="48" height="10" rx="5" fill="#e0a94a"/>
+        <text x="398" y="550" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Archivi</text>
+      </g>
+      <g>
+        <rect x="483" y="458" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <path d="M494 494c9-10 20-10 29 0-9 10-20 10-29 0z" fill="none" stroke="#b8b8c0" stroke-width="3"/>
+        <circle cx="508" cy="494" r="4" fill="#b8b8c0"/>
+        <text x="519" y="550" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Anteprima</text>
+      </g>
+      <g>
+        <rect x="604" y="458" width="72" height="72" rx="16" fill="#2c2c2e"/>
+        <text x="640" y="504" fill="#0a84ff" font-size="30" text-anchor="middle">✦</text>
+        <text x="640" y="550" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Assistente</text>
+      </g>
     </g>
 
-    <!-- recommended list -->
-    <text x="360" y="252" fill="#b8b8c0" font-size="12">All apps · 11 categories</text>
-    <g fill="#2f2f34">
-      <rect x="360" y="264" width="552" height="34" rx="8"/>
-      <rect x="360" y="302" width="552" height="34" rx="8"/>
-      <rect x="360" y="340" width="552" height="34" rx="8"/>
-      <rect x="360" y="378" width="552" height="34" rx="8"/>
-      <rect x="360" y="416" width="552" height="34" rx="8"/>
-      <rect x="360" y="454" width="552" height="34" rx="8"/>
-      <rect x="360" y="492" width="552" height="34" rx="8"/>
-    </g>
-    <g fill="#e8e8ee" font-size="12">
-      <text x="384" y="285">Sound &amp; Video</text>
-      <text x="384" y="323">Office</text>
-      <text x="384" y="361">Graphics</text>
-      <text x="384" y="399">Development</text>
-      <text x="384" y="437">Games</text>
-      <text x="384" y="475">Accessories</text>
-      <text x="384" y="513">System</text>
-    </g>
-    <g fill="#8c8c94" font-size="11" text-anchor="end">
-      <text x="896" y="285">6 apps</text>
-      <text x="896" y="323">4 apps</text>
-      <text x="896" y="361">5 apps</text>
-      <text x="896" y="399">7 apps</text>
-      <text x="896" y="437">3 apps</text>
-      <text x="896" y="475">9 apps</text>
-      <text x="896" y="513">8 apps</text>
+    <!-- footer: Edit, page dots, trash with one app -->
+    <rect x="216" y="602" width="118" height="30" rx="8" fill="#2c2c2e" stroke="#ffffff" stroke-opacity="0.08"/>
+    <path d="M231 611l10 10-3 3-10-10z" fill="none" stroke="#f5f5f7" stroke-width="1.6"/>
+    <text x="250" y="621" fill="#f5f5f7" font-size="11.5">Modifica</text>
+
+    <circle cx="633" cy="619" r="3.5" fill="#f5f5f7"/>
+    <circle cx="647" cy="619" r="2.5" fill="#6c6c70"/>
+
+    <g>
+      <rect x="1030" y="600" width="34" height="34" rx="8" fill="#3a3a3c"/>
+      <path d="M1039 611h16l-2 16h-12z" fill="none" stroke="#f5f5f7" stroke-width="1.8"/>
+      <line x1="1037" y1="608" x2="1057" y2="608" stroke="#f5f5f7" stroke-width="1.8" stroke-linecap="round"/>
+      <line x1="1044" y1="605" x2="1050" y2="605" stroke="#f5f5f7" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="1054" cy="602" r="8.5" fill="#0a84ff"/>
+      <text x="1054" y="606" fill="#ffffff" font-size="10" text-anchor="middle">1</text>
     </g>
 
-    <!-- footer -->
-    <line x1="360" y1="556" x2="912" y2="556" stroke="#ffffff" stroke-opacity="0.10"/>
-    <circle cx="378" cy="584" r="16" fill="#4cc2ff"/>
-    <text x="378" y="589" fill="#001e2b" font-size="13" text-anchor="middle">M</text>
-    <text x="404" y="589" fill="#e8e8ee" font-size="13">mattia</text>
-    <circle cx="880" cy="584" r="16" fill="#3a3a3f"/>
-    <path d="M880 575v8M876 583h8" stroke="#e8e8ee" stroke-width="2" stroke-linecap="round" fill="none"/>
-    <circle cx="880" cy="575" r="9" fill="none" stroke="#e8e8ee" stroke-width="2" stroke-dasharray="20 12" transform="rotate(140 880 580)"/>
+    <!-- trash box, inside the same window -->
+    <g>
+      <rect x="724" y="482" width="340" height="108" rx="10" fill="#2c2c2e" stroke="#ffffff" stroke-opacity="0.18"/>
+      <text x="738" y="504" fill="#f5f5f7" font-size="12.5">Cestino</text>
+      <text x="738" y="524" fill="#f5f5f7" font-size="11.5">Meteo</text>
+      <rect x="736" y="546" width="179" height="30" rx="10" fill="#ff453a"/>
+      <text x="825" y="565" fill="#ffffff" font-size="11.5" text-anchor="middle">Svuota il cestino</text>
+      <rect x="923" y="546" width="129" height="30" rx="10" fill="#3a3a3c"/>
+      <text x="987" y="565" fill="#f5f5f7" font-size="11.5" text-anchor="middle">Rimettile</text>
+    </g>
   </g>
 
   <!-- panel -->
   <g>
-    <rect x="0" y="672" width="1280" height="48" fill="#202024" opacity="0.96"/>
-    <line x1="0" y1="672.5" x2="1280" y2="672.5" stroke="#ffffff" stroke-opacity="0.08"/>
+    <rect x="0" y="672" width="1280" height="48" fill="url(#bar)"/>
+    <line x1="0" y1="672.5" x2="1280" y2="672.5" stroke="#ffffff" stroke-opacity="0.10"/>
 
     <!-- centred cluster -->
     <g transform="translate(468,678)">
-      <!-- start -->
-      <rect x="0" y="0" width="36" height="36" rx="8" fill="#2c2c31"/>
-      <g fill="#4cc2ff">
-        <rect x="8" y="7" width="8" height="8" rx="1.4"/>
-        <rect x="19" y="7" width="8" height="8" rx="1.4"/>
-        <rect x="8" y="18" width="8" height="8" rx="1.4"/>
-        <rect x="19" y="18" width="8" height="8" rx="1.4"/>
+      <rect x="0" y="0" width="36" height="36" rx="9" fill="#3a3a3c"/>
+      <g fill="#0a84ff">
+        <rect x="8" y="7" width="8" height="8" rx="1.6"/>
+        <rect x="19" y="7" width="8" height="8" rx="1.6"/>
+        <rect x="8" y="18" width="8" height="8" rx="1.6"/>
+        <rect x="19" y="18" width="8" height="8" rx="1.6"/>
       </g>
-      <!-- tasks -->
-      <rect x="44" y="0" width="36" height="36" rx="8" fill="#333339"/>
-      <circle cx="62" cy="16" r="8" fill="#ff8f3f"/>
-      <rect x="56" y="32" width="12" height="3" rx="1.5" fill="#4cc2ff"/>
 
-      <rect x="88" y="0" width="36" height="36" rx="8" fill="#333339"/>
+      <rect x="44" y="0" width="36" height="36" rx="9" fill="#333339"/>
+      <circle cx="62" cy="16" r="8" fill="#ff8f3f"/>
+      <rect x="56" y="32" width="12" height="3" rx="1.5" fill="#0a84ff"/>
+
+      <rect x="88" y="0" width="36" height="36" rx="9" fill="#333339"/>
       <rect x="97" y="9" width="18" height="14" rx="3" fill="#f5c451"/>
 
-      <rect x="132" y="0" width="36" height="36" rx="8" fill="#2c2c31"/>
+      <rect x="132" y="0" width="36" height="36" rx="9" fill="#333339"/>
       <rect x="141" y="9" width="18" height="16" rx="3" fill="#1b1b1f" stroke="#8e8e96"/>
       <rect x="141" y="28" width="18" height="2" rx="1" fill="#3a3a3f"/>
 
-      <rect x="176" y="0" width="36" height="36" rx="8" fill="#2c2c31"/>
+      <rect x="176" y="0" width="36" height="36" rx="9" fill="#333339"/>
       <text x="194" y="24" fill="#a78bfa" font-size="16" text-anchor="middle">◇</text>
-      <rect x="186" y="32" width="16" height="3" rx="1.5" fill="#4cc2ff"/>
+      <rect x="186" y="32" width="16" height="3" rx="1.5" fill="#0a84ff"/>
     </g>
 
     <!-- tray -->
     <g transform="translate(1046,684)">
-      <path d="M2 12c3-4 9-4 12 0M5 15c2-2.5 6-2.5 8 0" fill="none" stroke="#e8e8ee" stroke-width="1.6" stroke-linecap="round"/>
-      <circle cx="8" cy="18" r="1.6" fill="#e8e8ee"/>
-      <path d="M30 4h5l6 6v9h-11z" fill="#e8e8ee"/>
-      <path d="M42 8c2 1 2 6 0 7" fill="none" stroke="#e8e8ee" stroke-width="1.4"/>
-      <rect x="56" y="5" width="20" height="10" rx="2.5" fill="none" stroke="#e8e8ee" stroke-width="1.4"/>
-      <rect x="58" y="7" width="13" height="6" rx="1.2" fill="#6ccb5f"/>
-      <rect x="77" y="8" width="2" height="4" rx="1" fill="#e8e8ee"/>
+      <path d="M2 12c3-4 9-4 12 0M5 15c2-2.5 6-2.5 8 0" fill="none" stroke="#f5f5f7" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="8" cy="18" r="1.6" fill="#f5f5f7"/>
+      <path d="M30 4h5l6 6v9h-11z" fill="#f5f5f7"/>
+      <path d="M42 8c2 1 2 6 0 7" fill="none" stroke="#f5f5f7" stroke-width="1.4"/>
+      <rect x="56" y="5" width="20" height="10" rx="2.5" fill="none" stroke="#f5f5f7" stroke-width="1.4"/>
+      <rect x="58" y="7" width="13" height="6" rx="1.2" fill="#30d158"/>
+      <rect x="77" y="8" width="2" height="4" rx="1" fill="#f5f5f7"/>
     </g>
     <g transform="translate(1136,680)">
       <text x="60" y="14" fill="#ffffff" font-size="12" text-anchor="end">14:38</text>

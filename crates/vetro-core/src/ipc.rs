@@ -37,6 +37,8 @@ pub enum Command {
     Apply { change: SettingChange },
     /// Re-read `config.toml` from disk.
     Reload,
+    /// Re-read the application catalog after an install or a removal.
+    ReloadApps,
     Quit,
 }
 

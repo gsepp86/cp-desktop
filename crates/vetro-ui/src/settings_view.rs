@@ -21,6 +21,7 @@ use vetro_core::theme::Rgba;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     System,
+    Apps,
     Personalization,
     Gestures,
     Devices,
@@ -35,8 +36,9 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 12] = [
+    pub const ALL: [SettingsPage; 13] = [
         SettingsPage::System,
+        SettingsPage::Apps,
         SettingsPage::Personalization,
         SettingsPage::Gestures,
         SettingsPage::Devices,
@@ -53,6 +55,7 @@ impl SettingsPage {
     pub fn title_key(self) -> &'static str {
         match self {
             SettingsPage::System => "nav.system",
+            SettingsPage::Apps => "nav.apps",
             SettingsPage::Personalization => "nav.personalization",
             SettingsPage::Gestures => "nav.gestures",
             SettingsPage::Devices => "nav.devices",
@@ -70,6 +73,7 @@ impl SettingsPage {
     pub fn icon(self) -> Icon {
         match self {
             SettingsPage::System => Icon::Monitor,
+            SettingsPage::Apps => Icon::Grid,
             SettingsPage::Personalization => Icon::Sun,
             SettingsPage::Gestures => Icon::Grid,
             SettingsPage::Devices => Icon::Bluetooth,
@@ -87,6 +91,7 @@ impl SettingsPage {
     pub fn id(self) -> &'static str {
         match self {
             SettingsPage::System => "system",
+            SettingsPage::Apps => "apps",
             SettingsPage::Personalization => "personalization",
             SettingsPage::Gestures => "gestures",
             SettingsPage::Devices => "devices",
@@ -110,14 +115,27 @@ impl SettingsPage {
     }
 }
 
+/// One printer as CUPS reports it.
+pub struct PrinterInfo {
+    pub name: String,
+    /// Idle, processing, disabled — the short CUPS state.
+    pub state: String,
+    pub default: bool,
+}
+
 pub struct SettingsState {
     pub page: SettingsPage,
     pub scroll: u32,
     pub lang: Lang,
-   /// Devices page: printers and Bluetooth devices, refreshed on demand.
-    pub printers: Vec<String>,
+    /// Devices page: printers and Bluetooth devices, refreshed on demand.
+    pub printers: Vec<PrinterInfo>,
     pub bluetooth_devices: Vec<String>,
     pub devices_loaded: bool,
+    /// Applications page: the menu catalog, reloaded when it changes.
+    pub apps: Vec<vetro_core::apps::AppEntry>,
+    pub apps_loaded: bool,
+    /// Result of the last uninstall, shown at the top of the page.
+    pub status: String,
     /// Display page: the mode the session reports.
     pub current_mode: String,
 }
@@ -131,8 +149,17 @@ impl SettingsState {
             printers: Vec::new(),
             bluetooth_devices: Vec::new(),
             devices_loaded: false,
+            apps: Vec::new(),
+            apps_loaded: false,
+            status: String::new(),
             current_mode: String::new(),
         }
+    }
+
+    /// Read the application catalog the start menu also uses.
+    pub fn refresh_apps(&mut self) {
+        self.apps = vetro_core::apps::load_all();
+        self.apps_loaded = true;
     }
 
     /// Ask CUPS, BlueZ and the session about the current hardware. Each lookup
@@ -150,8 +177,10 @@ pub enum SettingsEvent {
     Close,
     /// Devices page asked for a refresh; the window calls `refresh_devices`.
     RefreshDevices,
-    /// Open an address in the browser (the wallpaper gallery).
+    /// Open an address in the browser (the wallpaper gallery, CUPS).
     OpenUrl(String),
+    /// Applications page: uninstall the app with this desktop id.
+    Uninstall(String),
 }
 
 const ACCENTS: [&str; 6] = ["#4cc2ff", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#ec4899"];
@@ -185,7 +214,22 @@ enum RowKind {
         value: String,
         action: Option<(&'static str, u64)>,
     },
+    /// A line with a button that does something in the window.
+    Action {
+        label: String,
+        value: String,
+        button: String,
+        danger: bool,
+        action: RowAction,
+    },
     Note(String),
+}
+
+/// What an [`RowKind::Action`] button runs.
+enum RowAction {
+    OpenUrl(String),
+    Uninstall(String),
+    RefreshDevices,
 }
 
 struct RowDef {
@@ -262,22 +306,69 @@ fn info(label: String, value: String) -> RowDef {
     }
 }
 
-/// Printers known to CUPS.
-fn list_printers() -> Vec<String> {
-    match std::process::Command::new("lpstat").arg("-a").output() {
-        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| {
-                let name = line.split_whitespace().next()?;
+/// Printers known to CUPS, with the state and the default one flagged.
+fn list_printers() -> Vec<PrinterInfo> {
+    let mut out: Vec<PrinterInfo> = Vec::new();
+    if let Ok(output) = std::process::Command::new("lpstat").arg("-p").output() {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                // "printer HP is idle. enabled since ..."
+                let Some(rest) = line.strip_prefix("printer ") else {
+                    continue;
+                };
+                let mut parts = rest.splitn(2, ' ');
+                let name = parts.next().unwrap_or("").trim().to_string();
                 if name.is_empty() {
-                    None
-                } else {
-                    Some(name.to_string())
+                    continue;
                 }
-            })
-            .collect(),
-        _ => Vec::new(),
+                let tail = parts.next().unwrap_or("").trim();
+                let state = tail
+                    .split_once(" is ")
+                    .map(|(_, state)| state)
+                    .unwrap_or(tail)
+                    .split('.')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                out.push(PrinterInfo {
+                    name,
+                    state,
+                    default: false,
+                });
+            }
+        }
     }
+    if out.is_empty() {
+        // Older CUPS builds answer `-a` more reliably than `-p`.
+        if let Ok(output) = std::process::Command::new("lpstat").arg("-a").output() {
+            if output.status.success() {
+                for line in String::from_utf8_lossy(&output.stdout).lines() {
+                    let Some(name) = line.split_whitespace().next() else {
+                        continue;
+                    };
+                    out.push(PrinterInfo {
+                        name: name.to_string(),
+                        state: String::new(),
+                        default: false,
+                    });
+                }
+            }
+        }
+    }
+    if let Ok(output) = std::process::Command::new("lpstat").arg("-d").output() {
+        if output.status.success() {
+            // "system default destination: HP"
+            let text = String::from_utf8_lossy(&output.stdout).to_string();
+            if let Some((_, name)) = text.split_once(':') {
+                let name = name.trim();
+                for printer in &mut out {
+                    printer.default = printer.name == name;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Paired Bluetooth devices, with the adapter state.
@@ -358,6 +449,22 @@ fn duration(lang: Lang, seconds: u64) -> String {
             (seconds % 3600) / 60,
             tr(lang, "power.minutes")
         )
+    }
+}
+
+fn start_style_label(lang: Lang, style: StartMenuStyle) -> String {
+    match style {
+        StartMenuStyle::Windows => tr(lang, "menu.windows").to_string(),
+        StartMenuStyle::Whisker => tr(lang, "menu.whisker").to_string(),
+        StartMenuStyle::Launchpad => tr(lang, "menu.launchpad").to_string(),
+    }
+}
+
+fn start_style_hint(style: StartMenuStyle) -> &'static str {
+    match style {
+        StartMenuStyle::Windows => "menu.windows.hint",
+        StartMenuStyle::Whisker => "menu.whisker.hint",
+        StartMenuStyle::Launchpad => "menu.launchpad.hint",
     }
 }
 
@@ -471,16 +578,10 @@ fn rows_for(
             rows.push(choice(
                 "sys.startmenu",
                 "sys.startmenu.hint",
-                match cfg.panel.start_menu {
-                    StartMenuStyle::Windows => tr(lang, "menu.windows").to_string(),
-                    StartMenuStyle::Whisker => tr(lang, "menu.whisker").to_string(),
-                },
-                SettingChange::StartMenuStyle(match cfg.panel.start_menu {
-                    StartMenuStyle::Windows => StartMenuStyle::Whisker,
-                    StartMenuStyle::Whisker => StartMenuStyle::Windows,
-                }),
+                start_style_label(lang, cfg.panel.start_menu),
+                SettingChange::StartMenuStyle(cfg.panel.start_menu.next()),
             ));
-            rows.push(note(tr(lang, "menu.whisker.hint").to_string()));
+            rows.push(note(tr(lang, start_style_hint(cfg.panel.start_menu)).to_string()));
             rows.push(section("nav.store"));
             rows.push(choice(
                 "store.preferred",
@@ -512,6 +613,31 @@ fn rows_for(
             rows.push(RowDef {
                 kind: RowKind::Language,
             });
+        }
+        SettingsPage::Apps => {
+            rows.push(section("nav.apps"));
+            if !state.status.is_empty() {
+                rows.push(note(state.status.clone()));
+            }
+            rows.push(note(tr(lang, "apps.hint").to_string()));
+            if state.apps.is_empty() {
+                rows.push(note(tr(lang, "apps.empty").to_string()));
+            } else {
+                for app in &state.apps {
+                    rows.push(RowDef {
+                        kind: RowKind::Action {
+                            label: app.name.clone(),
+                            value: app
+                                .generic_name
+                                .clone()
+                                .unwrap_or_else(|| app.section().label().to_string()),
+                            button: tr(lang, "apps.uninstall").to_string(),
+                            danger: true,
+                            action: RowAction::Uninstall(app.id.clone()),
+                        },
+                    });
+                }
+            }
         }
         SettingsPage::Personalization => {
             rows.push(choice(
@@ -701,11 +827,38 @@ fn rows_for(
         }
         SettingsPage::Devices => {
             rows.push(section("dev.printers"));
+            // CUPS answers the page; adding a printer is its own web page.
+            rows.push(RowDef {
+                kind: RowKind::Action {
+                    label: tr(lang, "dev.add-printer").to_string(),
+                    value: "localhost:631".to_string(),
+                    button: tr(lang, "dev.open-tool").to_string(),
+                    danger: false,
+                    action: RowAction::OpenUrl("http://localhost:631/printers".to_string()),
+                },
+            });
+            rows.push(RowDef {
+                kind: RowKind::Action {
+                    label: tr(lang, "dev.printers").to_string(),
+                    value: state.printers.len().to_string(),
+                    button: tr(lang, "dev.refresh").to_string(),
+                    danger: false,
+                    action: RowAction::RefreshDevices,
+                },
+            });
             if printers.is_empty() {
                 rows.push(note(tr(lang, "dev.no-printers").to_string()));
             } else {
                 for printer in printers.iter().take(6) {
-                    rows.push(info(printer.clone(), String::new()));
+                    let mut value = printer.state.clone();
+                    if printer.default {
+                        value = if value.is_empty() {
+                            tr(lang, "dev.default").to_string()
+                        } else {
+                            format!("{} · {}", tr(lang, "dev.default"), value)
+                        };
+                    }
+                    rows.push(info(printer.name.clone(), value));
                 }
             }
             rows.push(section("dev.bluetooth"));
@@ -1223,6 +1376,68 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
                         // The row's value is the address itself.
                         event = Some(SettingsEvent::OpenUrl(value.clone()));
                     }
+                }
+            }
+            RowKind::Action {
+                label,
+                value,
+                button,
+                danger,
+                action,
+            } => {
+                let label_shown = ui.canvas.ellipsize(label, 12.0, rect.w * 0.5);
+                ui.canvas.text_in(
+                    Rect::new(rect.x, rect.y + 3.0, rect.w * 0.5, 20.0),
+                    &label_shown,
+                    12.0,
+                    theme.text,
+                );
+                if !value.is_empty() {
+                    let value_shown = ui.canvas.ellipsize(value, 10.5, rect.w * 0.2);
+                    ui.canvas.text_right(
+                        Rect::new(rect.x + rect.w * 0.5, rect.y + 3.0, rect.w * 0.2, 20.0),
+                        &value_shown,
+                        10.5,
+                        theme.text_secondary,
+                    );
+                }
+                let button_rect = Rect::new(rect.right() - 130.0, rect.center_y() - 12.0, 124.0, 24.0);
+                let button_id = id ^ 0x33;
+                if ui.is_hovered(button_id) {
+                    ui.canvas.fill_round(
+                        button_rect,
+                        5.0,
+                        if *danger {
+                            theme.danger.fade(0.18)
+                        } else {
+                            theme.surface_hover
+                        },
+                    );
+                }
+                ui.canvas.stroke_round(
+                    button_rect,
+                    5.0,
+                    1.0,
+                    if *danger {
+                        theme.danger.fade(0.7)
+                    } else {
+                        theme.stroke_strong
+                    },
+                );
+                let text = ui.canvas.ellipsize(button, 11.0, button_rect.w - 12.0);
+                ui.canvas.text_centered(
+                    button_rect,
+                    &text,
+                    11.0,
+                    if *danger { theme.danger } else { theme.text },
+                );
+                ui.hit(button_id, button_rect, Cursor::Pointer);
+                if ui.is_clicked(button_id) {
+                    event = Some(match action {
+                        RowAction::OpenUrl(url) => SettingsEvent::OpenUrl(url.clone()),
+                        RowAction::Uninstall(id) => SettingsEvent::Uninstall(id.clone()),
+                        RowAction::RefreshDevices => SettingsEvent::RefreshDevices,
+                    });
                 }
             }
             RowKind::Toggle {

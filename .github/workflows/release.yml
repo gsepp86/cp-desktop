@@ -19,9 +19,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to create (e.g. v0.1.0)"
+        description: "Tag to create (e.g. v0.2.1)"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.1"
 
 permissions:
   contents: write
@@ -60,7 +60,7 @@ jobs:
             if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
               VERSION="${{ github.ref_name }}"
             else
-              VERSION="v0.1.0"
+              VERSION="v0.2.1"
             fi
           fi
           NAME="cp-desktop-${VERSION}-x86_64-linux"

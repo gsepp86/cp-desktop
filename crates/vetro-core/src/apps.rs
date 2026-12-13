@@ -312,6 +312,9 @@ fn walk_desktop_files(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
 /// Every application visible in the start menu, sorted by display name.
 pub fn load_all() -> Vec<AppEntry> {
     let mut seen: BTreeMap<String, AppEntry> = BTreeMap::new();
+    // Entries the user hid with `uninstall`: the user data dir comes first, so
+    // its override keeps the system copy from coming back.
+    let mut hidden: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for data_dir in data_dirs() {
         let applications = data_dir.join("applications");
         let mut files = Vec::new();
@@ -329,7 +332,11 @@ pub fn load_all() -> Vec<AppEntry> {
                 .unwrap_or(&file)
                 .to_string_lossy()
                 .replace('/', "-");
-            if seen.contains_key(&relative) {
+            if seen.contains_key(&relative) || hidden.contains(&relative) {
+                continue;
+            }
+            if raw.get("Hidden") == Some("true") || raw.get("NoDisplay") == Some("true") {
+                hidden.insert(relative);
                 continue;
             }
             if let Some(entry) = to_app_entry(&relative, &raw) {
@@ -337,7 +344,10 @@ pub fn load_all() -> Vec<AppEntry> {
             }
         }
     }
-    let mut apps: Vec<AppEntry> = seen.into_values().collect();
+    let mut apps: Vec<AppEntry> = seen
+        .into_values()
+        .filter(|app| !hidden.contains(&app.id))
+        .collect();
     apps.sort_by(|a, b| {
         a.name
             .to_lowercase()
@@ -548,6 +558,100 @@ pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
     None
 }
 
+/// How the desktop removes an application: a package-manager command when
+/// Flatpak or Snap owns it, otherwise an override that hides the menu entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Uninstall {
+    Package { program: String, args: Vec<String> },
+    Hide(PathBuf),
+}
+
+fn stem(id: &str) -> &str {
+    id.strip_suffix(".desktop").unwrap_or(id)
+}
+
+fn package_list(program: &str, args: &[&str]) -> Vec<String> {
+    let Ok(output) = std::process::Command::new(program).args(args).output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// The override that hides a menu entry, in the user's data directory.
+pub fn hide_path(id: &str) -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::home_dir().join(".local/share"));
+    base.join("applications").join(id)
+}
+
+/// Decide how to uninstall: a Flatpak or Snap package when the desktop id
+/// names one, a hidden entry otherwise.
+pub fn uninstall_plan(app: &AppEntry) -> Uninstall {
+    let stem = stem(&app.id);
+    if package_list("flatpak", &["list", "--app", "--columns=application"])
+        .iter()
+        .any(|id| id == stem)
+    {
+        return Uninstall::Package {
+            program: "flatpak".into(),
+            args: vec![
+                "uninstall".into(),
+                "--noninteractive".into(),
+                "-y".into(),
+                stem.to_string(),
+            ],
+        };
+    }
+    // Snap desktop files are named `<snap>_<app>.desktop`.
+    let snap_name = stem.split('_').next().unwrap_or(stem);
+    if package_list("snap", &["list"])
+        .iter()
+        .any(|name| name == snap_name)
+    {
+        return Uninstall::Package {
+            program: "snap".into(),
+            args: vec!["remove".into(), snap_name.to_string()],
+        };
+    }
+    Uninstall::Hide(hide_path(&app.id))
+}
+
+/// Run the plan. Returns a short message the settings window can show.
+pub fn uninstall(app: &AppEntry) -> Result<String, String> {
+    match uninstall_plan(app) {
+        Uninstall::Package { program, args } => {
+            let status = std::process::Command::new(&program)
+                .args(&args)
+                .status()
+                .map_err(|e| format!("{program}: {e}"))?;
+            if status.success() {
+                Ok(app.name.clone())
+            } else {
+                Err(format!("{program}: {status}"))
+            }
+        }
+        Uninstall::Hide(path) => {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+            let body = format!(
+                "[Desktop Entry]\nType=Application\nName={}\nExec=true\nHidden=true\nNoDisplay=true\nX-CP-Desktop-Hidden=true\n",
+                app.name.replace(['\n', '\r'], " ")
+            );
+            std::fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(app.name.clone())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -583,6 +687,14 @@ mod tests {
             vec!["my app", "--flag=a b"]
         );
         assert_eq!(parse_exec("sh -c \"printf 100%%\""), vec!["sh", "-c", "printf 100%"]);
+    }
+
+    #[test]
+    fn hiding_writes_into_the_data_dir() {
+        let path = hide_path("firefox.desktop");
+        assert!(path.ends_with("applications/firefox.desktop"));
+        assert_eq!(stem("org.mozilla.firefox.desktop"), "org.mozilla.firefox");
+        assert_eq!("firefox_firefox_".split('_').next(), Some("firefox"));
     }
 
     #[test]

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.2.1 — CP-Desktop
+
+* **Tema macOS**: il menù Start non tocca più la barra — si apre con un piccolo
+  spazio, con gli angoli arrotondati su tutti i lati e un'ombra.
+* **Terzo stile di Start: Launchpad** — icone a pagine in stile macOS, ricerca in
+  alto, puntini di pagina e un **cestino dentro la finestra**: in *Modifica* ogni
+  icona ha una ✕, il cestino mostra le app in attesa e *Svuota il cestino* le
+  rimuove. Flatpak e Snap vengono disinstallati; le app di sistema vengono
+  nascoste dal menù con un override in `~/.local/share/applications`.
+* **Impostazioni → Applicazioni**: elenco delle app installate con **Disinstalla**
+  su ogni riga e il risultato dell'ultima rimozione.
+* **Dispositivi**: lista stampanti con stato (inattiva, in stampa, disabilitata) e
+  predefinita, pulsante *Aggiungi stampante* (pagina CUPS) e *Aggiorna*.
+* Anteprima del desktop rifatta: tema macOS, Launchpad staccato dalla barra e
+  cestino visibile.
+
 ## v0.2.0 — CP-Desktop
 
 * **Tema macOS** selezionabile accanto a quello Windows 11: vibrancy traslucida,

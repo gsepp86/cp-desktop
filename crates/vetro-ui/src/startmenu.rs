@@ -1,11 +1,14 @@
-//! The start menu, in two styles that both open **attached to the bar** — no
-//! gap, square bottom corners, mica background.
+//! The start menu, in three styles. Windows and Whisker open **attached to the
+//! bar** — no gap, square bottom corners, mica background. The macOS theme
+//! lifts the flyout by a small gap and rounds all four corners.
 //!
 //! * [`StartMenuStyle::Windows`] — search on top, pinned grid, All apps grouped
 //!   by category, footer with the user and the power button.
 //! * [`StartMenuStyle::Whisker`] — the XFCE whisker idea reduced to its bones:
 //!   categories in a left column, the apps of the selected category on the
 //!   right, and a strip of favourite apps along the bottom.
+//! * [`StartMenuStyle::Launchpad`] — the macOS grid: icon pages, search on top,
+//!   page dots and a trash can that uninstalls the apps you put in it.
 
 use crate::canvas::Rect;
 use crate::icons::{self, Icon};
@@ -13,6 +16,7 @@ use crate::widgets::{self, AppIcons, Cursor, Ui};
 use vetro_core::apps::{AppEntry, Section};
 use vetro_core::config::StartMenuStyle;
 use vetro_core::i18n::{tr, Lang};
+use vetro_core::theme::Rgba;
 
 pub use vetro_core::config::StartMenuStyle as MenuStyle;
 
@@ -28,6 +32,8 @@ pub enum StartAction {
     NewInstance(usize),
     OpenSettings,
     OpenCalendar,
+    /// The Launchpad's trash: uninstall these apps (Flatpak/Snap) or hide them.
+    Uninstall(Vec<usize>),
     Suspend,
     Restart,
     Shutdown,
@@ -50,6 +56,13 @@ pub struct StartMenuState {
     pub anim: f32,
     pub focus_search: bool,
     pub lang: Lang,
+    /// Launchpad: current page, edit mode, and the apps queued for removal.
+    pub page: usize,
+    pub editing: bool,
+    pub trash: Vec<usize>,
+    pub trash_open: bool,
+    /// The macOS theme floats the flyout above the bar instead of touching it.
+    pub detached: bool,
 }
 
 impl Default for StartMenuState {
@@ -68,6 +81,11 @@ impl Default for StartMenuState {
             anim: 0.0,
             focus_search: true,
             lang: Lang::En,
+            page: 0,
+            editing: false,
+            trash: Vec::new(),
+            trash_open: false,
+            detached: false,
         }
     }
 }
@@ -77,6 +95,7 @@ pub fn size(style: StartMenuStyle) -> (f32, f32) {
     match style {
         StartMenuStyle::Windows => (640.0, 664.0),
         StartMenuStyle::Whisker => (560.0, 480.0),
+        StartMenuStyle::Launchpad => (900.0, 560.0),
     }
 }
 
@@ -88,6 +107,23 @@ pub enum Row {
 
 pub fn rows(state: &StartMenuState, style: StartMenuStyle) -> Vec<Row> {
     match style {
+        StartMenuStyle::Launchpad => {
+            // A search narrows the grid; otherwise every app, in pages.
+            let source: Vec<usize> = if state.query.trim().is_empty() {
+                state
+                    .categories
+                    .iter()
+                    .flat_map(|(_, apps)| apps.iter().copied())
+                    .collect()
+            } else {
+                state.results.clone()
+            };
+            source
+                .into_iter()
+                .filter(|index| !state.trash.contains(index))
+                .map(Row::App)
+                .collect()
+        }
         StartMenuStyle::Whisker => {
             let mut out = Vec::new();
             for (section, apps) in &state.categories {
@@ -117,15 +153,38 @@ pub fn visible_rows(style: StartMenuStyle) -> u32 {
     match style {
         StartMenuStyle::Windows => 14,
         StartMenuStyle::Whisker => 9,
+        StartMenuStyle::Launchpad => LAUNCHPAD_COLUMNS as u32 * LAUNCHPAD_ROWS as u32,
     }
 }
 
+/// The grid of icons on one Launchpad page.
+pub const LAUNCHPAD_COLUMNS: usize = 7;
+pub const LAUNCHPAD_ROWS: usize = 3;
+
+pub fn page_count(state: &StartMenuState, style: StartMenuStyle) -> usize {
+    if style != StartMenuStyle::Launchpad {
+        return 1;
+    }
+    let total = rows(state, style).len();
+    let capacity = LAUNCHPAD_COLUMNS * LAUNCHPAD_ROWS;
+    total.div_ceil(capacity.max(1)).max(1)
+}
+
 pub fn max_scroll(state: &StartMenuState, style: StartMenuStyle) -> u32 {
+    if style == StartMenuStyle::Launchpad {
+        return 0;
+    }
     let total = rows(state, style).len() as u32;
     total.saturating_sub(visible_rows(style))
 }
 
 pub fn scroll(state: &mut StartMenuState, style: StartMenuStyle, delta: i32) {
+    if style == StartMenuStyle::Launchpad {
+        let pages = page_count(state, style);
+        let next = state.page as i32 + delta.signum();
+        state.page = next.clamp(0, pages.saturating_sub(1) as i32) as usize;
+        return;
+    }
     let max = max_scroll(state, style);
     let next = state.scroll_row as i32 + delta;
     state.scroll_row = next.clamp(0, max as i32) as u32;
@@ -161,6 +220,9 @@ pub fn handle_key(
     use vetro_core::keys::sym;
     if !key.pressed {
         return None;
+    }
+    if style == StartMenuStyle::Launchpad {
+        return handle_launchpad_key(state, apps, key);
     }
     match key.keysym {
         sym::ESCAPE => {
@@ -272,20 +334,387 @@ pub fn draw(
     match style {
         StartMenuStyle::Windows => draw_windows(ui, state, apps, icons),
         StartMenuStyle::Whisker => draw_whisker(ui, state, apps, icons),
+        StartMenuStyle::Launchpad => draw_launchpad(ui, state, apps, icons),
     }
 }
 
-/// Shared mica background for the attached flyouts.
+/// The macOS grid: arrow keys walk the icons, Enter launches, Escape leaves
+/// Edit mode before it closes the menu.
+fn handle_launchpad_key(
+    state: &mut StartMenuState,
+    apps: &[AppEntry],
+    key: vetro_core::KeyPress,
+) -> Option<StartAction> {
+    use vetro_core::keys::sym;
+    let list = rows(state, StartMenuStyle::Launchpad);
+    match key.keysym {
+        sym::ESCAPE => {
+            if state.trash_open {
+                state.trash_open = false;
+            } else if state.editing {
+                state.editing = false;
+            } else if !state.query.is_empty() {
+                set_query(state, apps, String::new());
+            } else {
+                return Some(StartAction::Close);
+            }
+            None
+        }
+        sym::RETURN | sym::KP_ENTER => list.get(state.selected).and_then(|row| match row {
+            Row::App(index) => Some(StartAction::Launch(*index)),
+            Row::Header(_) => None,
+        }),
+        sym::LEFT => {
+            state.selected = state.selected.saturating_sub(1);
+            keep_page_visible(state);
+            None
+        }
+        sym::RIGHT => {
+            if !list.is_empty() && state.selected + 1 < list.len() {
+                state.selected += 1;
+            }
+            keep_page_visible(state);
+            None
+        }
+        sym::UP => {
+            state.selected = state.selected.saturating_sub(LAUNCHPAD_COLUMNS);
+            keep_page_visible(state);
+            None
+        }
+        sym::DOWN => {
+            let next = state.selected + LAUNCHPAD_COLUMNS;
+            if next < list.len() {
+                state.selected = next;
+            }
+            keep_page_visible(state);
+            None
+        }
+        sym::PAGE_DOWN => {
+            let pages = page_count(state, StartMenuStyle::Launchpad);
+            state.page = (state.page + 1).min(pages - 1);
+            None
+        }
+        sym::PAGE_UP => {
+            state.page = state.page.saturating_sub(1);
+            None
+        }
+        sym::BACKSPACE => {
+            let mut query = state.query.clone();
+            query.pop();
+            set_query(state, apps, query);
+            state.page = 0;
+            None
+        }
+        _ => {
+            if let Some(c) = key.text {
+                if !key.ctrl && !key.alt {
+                    let mut query = state.query.clone();
+                    query.push(c);
+                    set_query(state, apps, query);
+                    state.page = 0;
+                }
+            }
+            None
+        }
+    }
+}
+
+/// After a keyboard move, bring the selected icon's page into view.
+fn keep_page_visible(state: &mut StartMenuState) {
+    let capacity = LAUNCHPAD_COLUMNS * LAUNCHPAD_ROWS;
+    state.page = state.selected / capacity;
+}
+
+/// Shared mica background for the flyouts.
 fn draw_shell(ui: &mut Ui, state: &StartMenuState, radius: f32) {
     let theme = ui.theme.clone();
     let bounds = ui.canvas.bounds();
     let anim = state.anim.clamp(0.0, 1.0);
     let [top, bottom] = theme.mica_gradient();
+    if state.detached {
+        // macOS: the flyout floats above the bar, so it is rounded on all four
+        // corners and casts a soft shadow inside its own surface.
+        ui.canvas
+            .shadow(bounds.inset(7.0), radius, 7.0, theme.shadow.fade(anim));
+        ui.canvas
+            .gradient_round(bounds, radius, top.fade(anim), bottom.fade(anim));
+        ui.canvas
+            .stroke_round(bounds.inset(0.5), radius, 1.0, theme.stroke.fade(anim));
+        return;
+    }
     // No inset and no shadow: the flyout starts exactly where the bar ends.
     ui.canvas
         .gradient_round_top(bounds, radius, top.fade(anim), bottom.fade(anim));
     ui.canvas
         .stroke_round_top(bounds, radius, 1.0, theme.stroke.fade(anim));
+}
+
+/// The Launchpad: icon pages on a floating glass card, a search box on top and
+/// a trash can in the corner. In Edit mode every icon shows a ✕ that puts the
+/// app in the trash; emptying the trash uninstalls it.
+fn draw_launchpad(
+    ui: &mut Ui,
+    state: &mut StartMenuState,
+    apps: &[AppEntry],
+    icons: &mut AppIcons,
+) -> Option<StartAction> {
+    let theme = ui.theme.clone();
+    let lang = state.lang;
+    let radius = theme.radius_lg;
+    draw_shell(ui, state, radius);
+
+    let bounds = ui.canvas.bounds();
+    let mut action = None;
+
+    let pad = 26.0;
+    let inner = Rect::new(pad, pad - 4.0, bounds.w - pad * 2.0, bounds.h - pad * 2.0 + 4.0);
+
+    // Search, centred on top like the Launchpad.
+    let search_w = (inner.w * 0.4).clamp(240.0, 360.0);
+    let search = Rect::new(inner.center_x() - search_w / 2.0, inner.y, search_w, 30.0);
+    widgets::search_box(
+        ui,
+        0x5749_0001,
+        search,
+        &state.query,
+        tr(lang, "launchpad.search"),
+    );
+    if ui.is_clicked(0x5749_0001) {
+        state.focus_search = true;
+    }
+
+    // Grid: 7 columns by 3 rows per page.
+    let footer = 48.0;
+    let grid = Rect::new(
+        inner.x,
+        search.bottom() + 14.0,
+        inner.w,
+        (inner.bottom() - footer - (search.bottom() + 14.0)).max(1.0),
+    );
+    let columns = LAUNCHPAD_COLUMNS;
+    let cell_w = grid.w / columns as f32;
+    let cell_h = grid.h / LAUNCHPAD_ROWS as f32;
+
+    let list = rows(state, StartMenuStyle::Launchpad);
+    let pages = page_count(state, StartMenuStyle::Launchpad);
+    state.page = state.page.min(pages.saturating_sub(1));
+    let capacity = columns * LAUNCHPAD_ROWS;
+    let start = (state.page * capacity).min(list.len());
+
+    for (offset, row) in list.iter().skip(start).take(capacity).enumerate() {
+        let index = start + offset;
+        let Row::App(app_index) = row else {
+            continue;
+        };
+        let Some(app) = apps.get(*app_index) else {
+            continue;
+        };
+        let column = (offset % columns) as f32;
+        let line = (offset / columns) as f32;
+        let cell = Rect::new(
+            grid.x + column * cell_w,
+            grid.y + line * cell_h,
+            cell_w,
+            cell_h,
+        );
+        let tile_size = (cell_w.min(cell_h) - 34.0).clamp(40.0, 72.0);
+        let tile = Rect::new(
+            cell.center_x() - tile_size / 2.0,
+            cell.y + 10.0,
+            tile_size,
+            tile_size,
+        );
+        let id = 0x5749_1000 + index as u64;
+        if ui.t(id) > 0.01 || ui.is_pressed(id) {
+            ui.canvas
+                .fill_round(tile.inset(-9.0), 18.0, theme.surface_hover.fade(0.5));
+        }
+        match icons.get(app.icon.as_deref()) {
+            Some(pixmap) => ui.canvas.draw_image(&pixmap, tile, tile_size * 0.24),
+            None => crate::panel::letter_tile(ui, tile, app.name.chars().next().unwrap_or('?')),
+        }
+        let label = ui.canvas.ellipsize(&app.name, 11.5, cell.w - 12.0);
+        ui.canvas.text_centered(
+            Rect::new(cell.x + 4.0, tile.bottom() + 7.0, cell.w - 8.0, 18.0),
+            &label,
+            11.5,
+            theme.text,
+        );
+        ui.hit(
+            id,
+            Rect::new(cell.x, cell.y, cell.w, tile.bottom() - cell.y + 26.0),
+            Cursor::Pointer,
+        );
+        if ui.is_clicked(id) && !state.editing {
+            action = Some(StartAction::Launch(*app_index));
+        }
+
+        if state.editing {
+            let badge = Rect::new(tile.x - 7.0, tile.y - 7.0, 20.0, 20.0);
+            let badge_id = 0x5749_2000 + index as u64;
+            ui.canvas
+                .circle(badge.center_x(), badge.center_y(), 9.0, theme.danger);
+            if let Some(box_) = badge.square_centered(11.0) {
+                icons::draw(&mut ui.canvas, Icon::Close, box_, Rgba::WHITE);
+            }
+            ui.hit(badge_id, badge.inset(-2.0), Cursor::Pointer);
+            if ui.is_clicked(badge_id) {
+                state.trash.push(*app_index);
+            }
+        }
+    }
+
+    if list.is_empty() {
+        ui.canvas.text_centered(
+            Rect::new(grid.x, grid.center_y() - 10.0, grid.w, 20.0),
+            tr(lang, "shell.empty"),
+            12.0,
+            theme.text_secondary,
+        );
+    }
+
+    // Footer: Edit on the left, page dots in the middle, the trash on the right.
+    let footer_rect = Rect::new(inner.x, inner.bottom() - 34.0, inner.w, 34.0);
+    let edit = Rect::new(footer_rect.x, footer_rect.y, 118.0, 30.0);
+    widgets::button(
+        ui,
+        0x5749_3000,
+        edit,
+        tr(lang, if state.editing { "launchpad.done" } else { "launchpad.edit" }),
+        Some(if state.editing { Icon::Check } else { Icon::Edit }),
+    );
+    if ui.is_clicked(0x5749_3000) {
+        state.editing = !state.editing;
+        state.trash_open = false;
+    }
+
+    let mut dot_x = footer_rect.center_x() - pages as f32 * 7.0;
+    for page in 0..pages {
+        let active = page == state.page;
+        ui.canvas.circle(
+            dot_x,
+            footer_rect.center_y(),
+            if active { 3.5 } else { 2.5 },
+            if active { theme.text } else { theme.text_disabled },
+        );
+        let id = 0x5749_4000 + page as u64;
+        ui.hit(
+            id,
+            Rect::new(dot_x - 6.0, footer_rect.center_y() - 8.0, 12.0, 16.0),
+            Cursor::Pointer,
+        );
+        if ui.is_clicked(id) {
+            state.page = page;
+        }
+        dot_x += 14.0;
+    }
+
+    let trash = Rect::new(footer_rect.right() - 34.0, footer_rect.y - 2.0, 34.0, 34.0);
+    if ui.is_hovered(0x5749_3001) || state.trash_open {
+        ui.canvas.fill_round(trash, 8.0, theme.surface_hover);
+    }
+    if let Some(box_) = trash.square_centered(20.0) {
+        icons::draw(
+            &mut ui.canvas,
+            Icon::Trash,
+            box_,
+            if state.trash_open {
+                theme.accent
+            } else {
+                theme.text
+            },
+        );
+    }
+    ui.hit(0x5749_3001, trash, Cursor::Pointer);
+    if ui.is_clicked(0x5749_3001) {
+        state.trash_open = !state.trash_open;
+    }
+    if !state.trash.is_empty() {
+        let badge = Rect::new(trash.right() - 20.0, trash.y - 3.0, 20.0, 20.0);
+        ui.canvas
+            .circle(badge.center_x(), badge.center_y(), 9.0, theme.accent);
+        ui.canvas
+            .text_centered(badge, &state.trash.len().to_string(), 10.0, theme.on_accent);
+    }
+
+    if state.trash_open {
+        let names: Vec<&str> = state
+            .trash
+            .iter()
+            .filter_map(|index| apps.get(*index))
+            .map(|app| app.name.as_str())
+            .collect();
+        let panel_w = 340.0_f32.min(bounds.w - 48.0);
+        let height = (86.0 + names.len().min(5) as f32 * 22.0).min(240.0);
+        let panel = Rect::new(
+            trash.right() - panel_w,
+            (footer_rect.y - 12.0 - height).max(12.0),
+            panel_w,
+            height,
+        );
+        ui.canvas.shadow(panel, theme.radius, 8.0, theme.shadow);
+        ui.canvas.fill_round(panel, theme.radius, theme.surface_alt);
+        ui.canvas
+            .stroke_round(panel, theme.radius, 1.0, theme.stroke_strong);
+        ui.canvas.text_in(
+            Rect::new(panel.x + 14.0, panel.y + 10.0, panel.w - 28.0, 18.0),
+            tr(lang, "launchpad.trash"),
+            12.5,
+            theme.text,
+        );
+        if names.is_empty() {
+            ui.canvas.text_in(
+                Rect::new(panel.x + 14.0, panel.y + 32.0, panel.w - 28.0, 18.0),
+                tr(lang, "launchpad.trash-empty"),
+                11.0,
+                theme.text_secondary,
+            );
+        } else {
+            for (line, name) in names.iter().take(5).enumerate() {
+                let shown = ui.canvas.ellipsize(name, 11.5, panel.w - 28.0);
+                ui.canvas.text_in(
+                    Rect::new(
+                        panel.x + 14.0,
+                        panel.y + 32.0 + line as f32 * 22.0,
+                        panel.w - 28.0,
+                        20.0,
+                    ),
+                    &shown,
+                    11.5,
+                    theme.text,
+                );
+            }
+        }
+        let buttons_y = panel.bottom() - 44.0;
+        let empty = Rect::new(panel.x + 12.0, buttons_y, (panel.w - 32.0) * 0.58, 30.0);
+        ui.canvas.fill_round(empty, theme.radius, theme.danger);
+        ui.canvas
+            .text_centered(empty, tr(lang, "launchpad.empty"), 11.5, Rgba::WHITE);
+        ui.hit(0x5749_5000, empty, Cursor::Pointer);
+        if ui.is_clicked(0x5749_5000) && !state.trash.is_empty() {
+            action = Some(StartAction::Uninstall(state.trash.clone()));
+            state.trash.clear();
+            state.trash_open = false;
+            state.editing = false;
+        }
+        let restore = Rect::new(
+            empty.right() + 8.0,
+            buttons_y,
+            (panel.right() - 12.0 - (empty.right() + 8.0)).max(1.0),
+            30.0,
+        );
+        ui.canvas.fill_round(restore, theme.radius, theme.surface_hover);
+        let restore_text = ui.canvas.ellipsize(tr(lang, "launchpad.restore"), 11.0, restore.w - 12.0);
+        ui.canvas
+            .text_centered(restore, &restore_text, 11.0, theme.text);
+        ui.hit(0x5749_5001, restore, Cursor::Pointer);
+        if ui.is_clicked(0x5749_5001) {
+            state.trash.clear();
+            state.trash_open = false;
+        }
+    }
+
+    action
 }
 
 fn draw_windows(
