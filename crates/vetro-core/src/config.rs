@@ -18,6 +18,40 @@ pub struct Config {
     pub display: DisplaySettings,
     pub assistant: AssistantConfig,
     pub store: StoreSettings,
+    pub wallpaper: WallpaperSettings,
+}
+
+/// Wallpapers that follow a schedule, from a folder the user controls.
+///
+/// The desktop cannot set the wallpaper itself on Wayland (the compositor owns
+/// the background), so the shell asks `swaybg` — or `feh` on X11 — to do it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WallpaperSettings {
+    pub enabled: bool,
+    /// Folder of images; empty means `~/Pictures/Wallpapers`.
+    pub directory: String,
+    /// Minutes between changes; 0 keeps the current one.
+    pub every_min: u64,
+    /// `fill`, `fit`, `stretch` or `center`, passed to the setter.
+    pub mode: String,
+    /// Where to find more wallpapers, opened by the settings window.
+    pub gallery: String,
+    /// Pick a random file instead of the next one.
+    pub shuffle: bool,
+}
+
+impl Default for WallpaperSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            directory: String::new(),
+            every_min: 30,
+            mode: "fill".into(),
+            gallery: "https://wallhaven.cc".into(),
+            shuffle: true,
+        }
+    }
 }
 
 /// The app store: which formats to list, and which one to prefer.
@@ -108,6 +142,7 @@ impl Default for Config {
             display: DisplaySettings::default(),
             assistant: AssistantConfig::default(),
             store: StoreSettings::default(),
+            wallpaper: WallpaperSettings::default(),
         }
     }
 }
@@ -535,6 +570,11 @@ impl Config {
                 _ => self.store.show_appimage = *on,
             },
             S::StoreOnlyInstalled(on) => self.store.only_installed = *on,
+            S::WallpaperEnabled(on) => self.wallpaper.enabled = *on,
+            S::WallpaperDirectory(dir) => self.wallpaper.directory = dir.clone(),
+            S::WallpaperEvery(minutes) => self.wallpaper.every_min = *minutes,
+            S::WallpaperMode(mode) => self.wallpaper.mode = mode.clone(),
+            S::WallpaperShuffle(on) => self.wallpaper.shuffle = *on,
             S::PanelHeight(v) => self.panel.height = v.clamp(36.0, 96.0),
             S::PanelLabels(on) => self.panel.show_labels = *on,
             S::Clock24h(on) => self.panel.clock_24h = *on,

@@ -67,7 +67,8 @@ jobs:
           mkdir -p "dist/$NAME"
           cp target/release/cpdesktop-panel target/release/cpdesktop-settings \
              target/release/cpdesktop-calendar target/release/cpdesktop-screensaver \
-             target/release/cpdesktop-powerd target/release/cpdesktop-store "dist/$NAME/"
+             target/release/cpdesktop-powerd target/release/cpdesktop-store \
+             target/release/cpdesktop-setup "dist/$NAME/"
           cp install.sh CHANGELOG.md "dist/$NAME/"
           cp README.md "dist/$NAME/"
           cp -r docs "dist/$NAME/"

@@ -69,6 +69,9 @@ fn run(page: SettingsPage) -> Result<(), String> {
                 }
                 SettingsEvent::Close => running = false,
                 SettingsEvent::RefreshDevices => state.refresh_devices(),
+                SettingsEvent::OpenUrl(url) => {
+                    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                }
             }
         }
 
@@ -129,6 +132,7 @@ fn page_title(page: SettingsPage) -> &'static str {
         SettingsPage::Sound => "Sound",
         SettingsPage::Display => "Display",
         SettingsPage::Assistant => "Assistant",
+        SettingsPage::Wallpaper => "Wallpaper",
         SettingsPage::Power => "Power",
         SettingsPage::Screensaver => "Screensaver",
         SettingsPage::Calendar => "Calendar",

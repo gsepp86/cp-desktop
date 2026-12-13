@@ -13,6 +13,7 @@ pub mod i18n;
 pub mod ipc;
 pub mod keys;
 pub mod power;
+pub mod setup_catalog;
 pub mod store_catalog;
 pub mod theme;
 

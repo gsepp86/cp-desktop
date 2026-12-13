@@ -78,6 +78,9 @@ pub struct Shell {
     saver_child: Option<Child>,
     config_mtime: Option<SystemTime>,
     calendar_mtime: Option<SystemTime>,
+    /// When the wallpaper last changed, and which file was used.
+    wallpaper_last: Instant,
+    wallpaper_file: Option<std::path::PathBuf>,
     running: bool,
     task_view_open: bool,
 }
@@ -116,6 +119,8 @@ impl Shell {
             power: PowerManager::new(config.power.clone()),
             config_mtime: file_mtime(&Config::path()),
             calendar_mtime: file_mtime(&CalendarStore::path()),
+            wallpaper_last: Instant::now(),
+            wallpaper_file: None,
             config,
             theme,
             lang,
@@ -380,6 +385,45 @@ impl Shell {
         }
         self.reload_if_changed();
         self.poll_ipc();
+        self.rotate_wallpaper();
+    }
+
+    /// Change the wallpaper when the schedule says so. The desktop cannot set it
+    /// itself: the compositor owns the background, so `swaybg` is asked (or
+    /// `feh` on X11). That is one short child every `every_min` minutes and
+    /// nothing at all in between.
+    fn rotate_wallpaper(&mut self) {
+        let settings = &self.config.wallpaper;
+        if !settings.enabled || settings.every_min == 0 {
+            return;
+        }
+        let interval = Duration::from_secs(settings.every_min * 60);
+        if self.wallpaper_file.is_some() && self.wallpaper_last.elapsed() < interval {
+            return;
+        }
+        self.wallpaper_last = Instant::now();
+        let files = wallpaper_files(settings);
+        if files.is_empty() {
+            eprintln!("vetro: no wallpapers in {}", wallpaper_dir(settings).display());
+            return;
+        }
+        let chosen = if settings.shuffle {
+            // A cheap deterministic shuffle: the clock, mixed with the count.
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|value| value.subsec_nanos() as usize)
+                .unwrap_or(0);
+            files[seed % files.len()].clone()
+        } else {
+            let current = self
+                .wallpaper_file
+                .as_ref()
+                .and_then(|file| files.iter().position(|candidate| candidate == file))
+                .unwrap_or(0);
+            files[(current + 1) % files.len()].clone()
+        };
+        self.wallpaper_file = Some(chosen.clone());
+        set_wallpaper(&chosen, &settings.mode);
     }
 
     /// Ask the compositor for a virtual desktop. Every compositor spells it
@@ -1349,6 +1393,69 @@ impl Shell {
     }
 }
 
+/// The folder wallpapers are read from: the config one, or `~/Pictures/Wallpapers`.
+fn wallpaper_dir(settings: &vetro_core::config::WallpaperSettings) -> std::path::PathBuf {
+    if !settings.directory.trim().is_empty() {
+        let dir = std::path::PathBuf::from(settings.directory.trim());
+        return if dir.is_absolute() {
+            dir
+        } else {
+            vetro_core::home_dir().join(dir)
+        };
+    }
+    let pictures = vetro_core::home_dir().join("Pictures").join("Wallpapers");
+    if pictures.is_dir() {
+        return pictures;
+    }
+    vetro_core::home_dir().join("Immagini").join("Sfondi")
+}
+
+fn wallpaper_files(settings: &vetro_core::config::WallpaperSettings) -> Vec<std::path::PathBuf> {
+    let dir = wallpaper_dir(settings);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            matches!(
+                path.extension().and_then(|extension| extension.to_str()),
+                Some("jpg") | Some("jpeg") | Some("png") | Some("webp")
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Ask the compositor's background tool to show the file.
+fn set_wallpaper(path: &std::path::Path, mode: &str) {
+    let fill = match mode {
+        "fit" => "fit",
+        "stretch" => "stretch",
+        "center" => "center",
+        _ => "fill",
+    };
+    let exe = "swaybg";
+    let args = ["-i", &path.to_string_lossy() as &str, "-m", fill];
+    if Command::new(exe)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+    {
+        return;
+    }
+    // X11, or a session without swaybg.
+    let _ = Command::new("feh")
+        .args(["--bg-fill", &path.to_string_lossy() as &str])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|meta| meta.modified()).ok()
 }
@@ -1518,6 +1625,7 @@ pub fn settings_event_name(event: &SettingsEvent) -> &'static str {
         SettingsEvent::Change(_) => "change",
         SettingsEvent::Close => "close",
         SettingsEvent::RefreshDevices => "refresh-devices",
+        SettingsEvent::OpenUrl(_) => "open-url",
     }
 }
 

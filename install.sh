@@ -12,7 +12,7 @@ set -eu
 
 PREFIX="${PREFIX:-/usr/local}"
 BINDIR="$PREFIX/bin"
-BINARIES="cpdesktop-panel cpdesktop-settings cpdesktop-calendar cpdesktop-screensaver cpdesktop-powerd cpdesktop-store"
+BINARIES="cpdesktop-panel cpdesktop-settings cpdesktop-calendar cpdesktop-screensaver cpdesktop-powerd cpdesktop-store cpdesktop-setup"
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 say() { printf '%s\n' "$*"; }

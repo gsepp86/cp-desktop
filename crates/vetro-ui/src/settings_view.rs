@@ -27,6 +27,7 @@ pub enum SettingsPage {
     Sound,
     Display,
     Assistant,
+    Wallpaper,
     Power,
     Screensaver,
     Calendar,
@@ -34,7 +35,7 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [SettingsPage; 11] = [
+    pub const ALL: [SettingsPage; 12] = [
         SettingsPage::System,
         SettingsPage::Personalization,
         SettingsPage::Gestures,
@@ -42,6 +43,7 @@ impl SettingsPage {
         SettingsPage::Sound,
         SettingsPage::Display,
         SettingsPage::Assistant,
+        SettingsPage::Wallpaper,
         SettingsPage::Power,
         SettingsPage::Screensaver,
         SettingsPage::Calendar,
@@ -57,6 +59,7 @@ impl SettingsPage {
             SettingsPage::Sound => "nav.sound",
             SettingsPage::Display => "nav.display",
             SettingsPage::Assistant => "nav.assistant",
+            SettingsPage::Wallpaper => "nav.wallpaper",
             SettingsPage::Power => "nav.power",
             SettingsPage::Screensaver => "nav.screensaver",
             SettingsPage::Calendar => "nav.calendar",
@@ -73,6 +76,7 @@ impl SettingsPage {
             SettingsPage::Sound => Icon::Volume,
             SettingsPage::Display => Icon::Monitor,
             SettingsPage::Assistant => Icon::Assistant,
+            SettingsPage::Wallpaper => Icon::Monitor,
             SettingsPage::Power => Icon::Battery(0.8),
             SettingsPage::Screensaver => Icon::Clock,
             SettingsPage::Calendar => Icon::Calendar,
@@ -89,6 +93,7 @@ impl SettingsPage {
             SettingsPage::Sound => "sound",
             SettingsPage::Display => "display",
             SettingsPage::Assistant => "assistant",
+            SettingsPage::Wallpaper => "wallpaper",
             SettingsPage::Power => "power",
             SettingsPage::Screensaver => "screensaver",
             SettingsPage::Calendar => "calendar",
@@ -145,6 +150,8 @@ pub enum SettingsEvent {
     Close,
     /// Devices page asked for a refresh; the window calls `refresh_devices`.
     RefreshDevices,
+    /// Open an address in the browser (the wallpaper gallery).
+    OpenUrl(String),
 }
 
 const ACCENTS: [&str; 6] = ["#4cc2ff", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#ec4899"];
@@ -858,6 +865,58 @@ fn rows_for(
                     .to_string(),
             ));
         }
+        SettingsPage::Wallpaper => {
+            rows.push(section("nav.wallpaper"));
+            rows.push(toggle(
+                "wall.enabled",
+                "wall.enabled.hint",
+                cfg.wallpaper.enabled,
+                SettingChange::WallpaperEnabled(!cfg.wallpaper.enabled),
+            ));
+            rows.push(RowDef {
+                kind: RowKind::Info {
+                    label: tr(lang, "wall.dir").to_string(),
+                    value: if cfg.wallpaper.directory.is_empty() {
+                        "~/Pictures/Wallpapers".to_string()
+                    } else {
+                        cfg.wallpaper.directory.clone()
+                    },
+                    action: None,
+                },
+            });
+            rows.push(slider(
+                "wall.every",
+                cfg.wallpaper.every_min.min(240) as f32 / 240.0,
+                format!("{} {}", cfg.wallpaper.every_min, tr(lang, "power.minutes")),
+                |v| SettingChange::WallpaperEvery((v * 240.0).round() as u64),
+            ));
+            rows.push(choice(
+                "wall.mode",
+                "wall.enabled.hint",
+                cfg.wallpaper.mode.clone(),
+                SettingChange::WallpaperMode(match cfg.wallpaper.mode.as_str() {
+                    "fill" => "fit".into(),
+                    "fit" => "stretch".into(),
+                    "stretch" => "center".into(),
+                    _ => "fill".into(),
+                }),
+            ));
+            rows.push(toggle(
+                "wall.shuffle",
+                "wall.shuffle.hint",
+                cfg.wallpaper.shuffle,
+                SettingChange::WallpaperShuffle(!cfg.wallpaper.shuffle),
+            ));
+            rows.push(section("wall.gallery"));
+            rows.push(RowDef {
+                kind: RowKind::Info {
+                    label: tr(lang, "wall.gallery").to_string(),
+                    value: cfg.wallpaper.gallery.clone(),
+                    action: Some((tr(lang, "wall.open"), 0x5345_7001)),
+                },
+            });
+            rows.push(note(tr(lang, "wall.gallery.hint").to_string()));
+        }
         SettingsPage::Power => {
             rows.push(section("nav.power"));
             rows.push(toggle(
@@ -1160,6 +1219,10 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
                     ui.canvas.stroke_round(button, 5.0, 1.0, theme.stroke_strong);
                     ui.canvas.text_centered(button, label, 11.0, theme.text);
                     ui.hit(*id, button, Cursor::Pointer);
+                    if ui.is_clicked(*id) {
+                        // The row's value is the address itself.
+                        event = Some(SettingsEvent::OpenUrl(value.clone()));
+                    }
                 }
             }
             RowKind::Toggle {

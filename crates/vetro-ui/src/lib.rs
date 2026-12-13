@@ -13,6 +13,7 @@ pub mod icons;
 pub mod panel;
 pub mod screensaver;
 pub mod settings_view;
+pub mod setup_view;
 pub mod startmenu;
 pub mod store_view;
 pub mod widgets;

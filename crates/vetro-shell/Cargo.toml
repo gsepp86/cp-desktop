@@ -46,3 +46,7 @@ path = "src/bin/cpdesktop-powerd.rs"
 [[bin]]
 name = "cpdesktop-store"
 path = "src/bin/cpdesktop-store.rs"
+
+[[bin]]
+name = "cpdesktop-setup"
+path = "src/bin/cpdesktop-setup.rs"
