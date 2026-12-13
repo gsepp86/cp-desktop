@@ -1398,33 +1398,26 @@ fn glyph_for(categories: &[String]) -> Icon {
     Icon::Grid
 }
 
-/// Route a volume change to the configured mixer, or the one that is installed.
+/// Route a volume change to the configured mixer, or to the one installed.
 fn set_volume(mixer: &str, percent: u8) {
-    let value = percent.min(100);
-    let prefer_wpctl = mixer.is_empty() || mixer.eq_ignore_ascii_case("wpctl");
-    let attempts: [(&str, [&str; 5]); 2] = if prefer_wpctl {
+    let percent = percent.min(100);
+    let wpctl_value = format!("{:.2}", percent as f32 / 100.0);
+    let pactl_value = format!("{percent}%");
+    let pactl_first = mixer.eq_ignore_ascii_case("pactl");
+    let orders: [(&str, [&str; 3]); 2] = if pactl_first {
         [
-            ("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", "0.0", ""]),
-            ("pactl", ["set-sink-volume", "@DEFAULT_SINK@", "0", ""]),
+            ("pactl", ["set-sink-volume", "@DEFAULT_SINK@", pactl_value.as_str()]),
+            ("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", wpctl_value.as_str()]),
         ]
     } else {
         [
-            ("pactl", ["set-sink-volume", "@DEFAULT_SINK@", "0", ""]),
-            ("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", "0.0", ""]),
+            ("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", wpctl_value.as_str()]),
+            ("pactl", ["set-sink-volume", "@DEFAULT_SINK@", pactl_value.as_str()]),
         ]
     };
-    let value_text = if prefer_wpctl {
-        format!("{:.2}", value as f32 / 100.0)
-    } else {
-        format!("{value}%")
-    };
-    for (program, args) in attempts {
-        let mut args: Vec<&str> = args.iter().copied().filter(|a| !a.is_empty()).collect();
-        if args.len() >= 3 {
-            args[2] = &value_text;
-        }
+    for (program, args) in orders {
         if Command::new(program)
-            .args(&args)
+            .args(args)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
@@ -1438,17 +1431,19 @@ fn set_volume(mixer: &str, percent: u8) {
 }
 
 fn toggle_mute(mixer: &str) {
-    let first = if mixer.eq_ignore_ascii_case("pactl") {
-        ("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+    let wpctl_first = !mixer.eq_ignore_ascii_case("pactl");
+    let orders: [(&str, [&str; 3]); 2] = if wpctl_first {
+        [
+            ("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
+            ("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"]),
+        ]
     } else {
-        ("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+        [
+            ("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"]),
+            ("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
+        ]
     };
-    let second = if first.0 == "pactl" {
-        ("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
-    } else {
-        ("pactl", ["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
-    };
-    for (program, args) in [first, second] {
+    for (program, args) in orders {
         if Command::new(program)
             .args(args)
             .stdout(std::process::Stdio::null())
