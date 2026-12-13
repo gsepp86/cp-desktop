@@ -95,6 +95,13 @@ pub enum SettingChange {
     AssistantModel(String),
     AssistantMaxLines(u32),
     AssistantSpeak(bool),
+    StorePreferred(String),
+    #[serde(rename_all = "kebab-case")]
+    StoreFormat {
+        format: String,
+        on: bool,
+    },
+    StoreOnlyInstalled(bool),
     PanelHeight(f32),
     PanelLabels(bool),
     Clock24h(bool),

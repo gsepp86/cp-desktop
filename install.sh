@@ -12,7 +12,7 @@ set -eu
 
 PREFIX="${PREFIX:-/usr/local}"
 BINDIR="$PREFIX/bin"
-BINARIES="cpdesktop-panel cpdesktop-settings cpdesktop-calendar cpdesktop-screensaver cpdesktop-powerd"
+BINARIES="cpdesktop-panel cpdesktop-settings cpdesktop-calendar cpdesktop-screensaver cpdesktop-powerd cpdesktop-store"
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 say() { printf '%s\n' "$*"; }
@@ -135,6 +135,16 @@ Comment=Events, reminders and alarms
 Exec=cpdesktop-calendar
 Icon=office-calendar
 Categories=Office;Calendar;
+EOF
+
+cat > "$PREFIX/share/applications/cpdesktop-store.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=CP-Desktop App Store
+Comment=Install Flatpak, Snap and native apps
+Exec=cpdesktop-store
+Icon=system-software-install
+Categories=System;PackageManager;
 EOF
 
 say ""

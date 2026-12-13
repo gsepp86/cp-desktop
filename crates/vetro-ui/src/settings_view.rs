@@ -15,6 +15,7 @@ use vetro_core::config::{
 };
 use vetro_core::i18n::{tr, Lang};
 use vetro_core::ipc::SettingChange;
+use vetro_core::store_catalog::Format;
 use vetro_core::theme::Rgba;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +354,16 @@ fn duration(lang: Lang, seconds: u64) -> String {
     }
 }
 
+/// The next format in the store preference cycle.
+fn next_format(current: &str) -> Format {
+    match Format::from_id(current) {
+        Format::Flatpak => Format::Snap,
+        Format::Snap => Format::Native,
+        Format::Native => Format::AppImage,
+        Format::AppImage => Format::Flatpak,
+    }
+}
+
 /// The last `count` characters of a secret, for the "…abcd" hint.
 fn tail(secret: &str, count: usize) -> String {
     let chars: Vec<char> = secret.chars().collect();
@@ -463,6 +474,33 @@ fn rows_for(
                 }),
             ));
             rows.push(note(tr(lang, "menu.whisker.hint").to_string()));
+            rows.push(section("nav.store"));
+            rows.push(choice(
+                "store.preferred",
+                "store.preferred.hint",
+                Format::from_id(&cfg.store.preferred).label().to_string(),
+                SettingChange::StorePreferred(next_format(&cfg.store.preferred).id().to_string()),
+            ));
+            for (format, enabled) in [
+                ("flatpak", cfg.store.show_flatpak),
+                ("snap", cfg.store.show_snap),
+                ("native", cfg.store.show_native),
+                ("appimage", cfg.store.show_appimage),
+            ] {
+                let label = match format {
+                    "flatpak" => "Flatpak",
+                    "snap" => "Snap",
+                    "native" => "Native",
+                    _ => "AppImage",
+                };
+                rows.push(RowDef {
+                    kind: RowKind::Info {
+                        label: label.to_string(),
+                        value: if enabled { "on".into() } else { "off".into() },
+                        action: None,
+                    },
+                });
+            }
             rows.push(section("appearance.language"));
             rows.push(RowDef {
                 kind: RowKind::Language,

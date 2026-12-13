@@ -89,9 +89,6 @@ pub fn draw(ui: &mut Ui, state: &mut AssistantState) -> bool {
     }
     let field = Rect::new(header.x + 28.0, header.y, header.w - 28.0, header.h);
     widgets::search_box(ui, 0x4153_0001, field, &state.query, tr(state.lang, "ai.ask"));
-    if ui.is_clicked(0x4153_0001) {
-        // Focus is implicit: the flyout has one field.
-    }
     if state.thinking {
         ui.canvas.text_in(
             Rect::new(field.x, field.bottom() + 14.0, field.w, 18.0),

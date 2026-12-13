@@ -14,6 +14,7 @@ pub mod panel;
 pub mod screensaver;
 pub mod settings_view;
 pub mod startmenu;
+pub mod store_view;
 pub mod widgets;
 
 pub use canvas::{Canvas, Rect};

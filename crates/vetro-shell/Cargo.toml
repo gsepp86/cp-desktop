@@ -42,3 +42,7 @@ path = "src/bin/cpdesktop-screensaver.rs"
 [[bin]]
 name = "cpdesktop-powerd"
 path = "src/bin/cpdesktop-powerd.rs"
+
+[[bin]]
+name = "cpdesktop-store"
+path = "src/bin/cpdesktop-store.rs"

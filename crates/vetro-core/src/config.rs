@@ -17,6 +17,34 @@ pub struct Config {
     pub sound: SoundSettings,
     pub display: DisplaySettings,
     pub assistant: AssistantConfig,
+    pub store: StoreSettings,
+}
+
+/// The app store: which formats to list, and which one to prefer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoreSettings {
+    /// `flatpak`, `snap`, `native` or `appimage`.
+    pub preferred: String,
+    pub show_flatpak: bool,
+    pub show_snap: bool,
+    pub show_native: bool,
+    pub show_appimage: bool,
+    /// List only what is already installed.
+    pub only_installed: bool,
+}
+
+impl Default for StoreSettings {
+    fn default() -> Self {
+        Self {
+            preferred: "flatpak".into(),
+            show_flatpak: true,
+            show_snap: true,
+            show_native: true,
+            show_appimage: true,
+            only_installed: false,
+        }
+    }
 }
 
 /// Sound: the mixer the panel's volume button drives, and whether the shell
@@ -79,6 +107,7 @@ impl Default for Config {
             sound: SoundSettings::default(),
             display: DisplaySettings::default(),
             assistant: AssistantConfig::default(),
+            store: StoreSettings::default(),
         }
     }
 }
@@ -498,6 +527,14 @@ impl Config {
             S::AssistantModel(model) => self.assistant.model = model.clone(),
             S::AssistantMaxLines(lines) => self.assistant.max_lines = (*lines).clamp(1, 12),
             S::AssistantSpeak(on) => self.assistant.speak = *on,
+            S::StorePreferred(format) => self.store.preferred = format.clone(),
+            S::StoreFormat { format, on } => match format.as_str() {
+                "flatpak" => self.store.show_flatpak = *on,
+                "snap" => self.store.show_snap = *on,
+                "native" => self.store.show_native = *on,
+                _ => self.store.show_appimage = *on,
+            },
+            S::StoreOnlyInstalled(on) => self.store.only_installed = *on,
             S::PanelHeight(v) => self.panel.height = v.clamp(36.0, 96.0),
             S::PanelLabels(on) => self.panel.show_labels = *on,
             S::Clock24h(on) => self.panel.clock_24h = *on,

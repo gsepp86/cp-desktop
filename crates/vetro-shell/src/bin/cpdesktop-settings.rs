@@ -128,6 +128,7 @@ fn page_title(page: SettingsPage) -> &'static str {
         SettingsPage::Devices => "Devices",
         SettingsPage::Sound => "Sound",
         SettingsPage::Display => "Display",
+        SettingsPage::Assistant => "Assistant",
         SettingsPage::Power => "Power",
         SettingsPage::Screensaver => "Screensaver",
         SettingsPage::Calendar => "Calendar",
