@@ -19,6 +19,8 @@ jobs:
             clang
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
 
@@ -37,8 +39,15 @@ jobs:
           fi
           exit $status
 
+      # Clippy runs without -D warnings for now: the codebase is not yet
+      # clippy-clean, so warnings are reported but do not fail the build.
+      # (cargo fmt --check is likewise not enforced yet: the tree is not
+      # rustfmt-clean.)
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked
+
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build release binaries
-        run: cargo build --workspace --release --bins
+        run: cargo build --workspace --release --bins --locked
