@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.3.0 — CP-Desktop
+
+* **Stabilità**: niente più crash cliccando un'app nel menu Start; tastiera dei
+  flyout funzionante su Wayland e X11; colori corretti su Wayland; finestre
+  Impostazioni/Calendario/Store/Setup con mouse e tastiera su X11; app fissate
+  sulla barra apribili; anteprime dalla finestra in hover con ✕ funzionante.
+* **Dati al sicuro**: una configurazione o un calendario corrotti non vengono
+  più sovrascritti dai valori predefiniti (l'originale è conservato in un file
+  `*.broken-*`); salvataggi atomici con permessi privati; socket IPC privato
+  per utente con controllo dell'identità e limiti anti-blocco.
+* **Efficienza**: il pannello non ridisegna più di continuo a riposo (niente
+  20/60 fps a vuoto), icone dello Store in cache, assistente su thread separato
+  senza congelare la barra, processi figli ripuliti (niente zombie).
+* **Funzioni nuove**: chiave API dell'assistente e cartella sfondi modificabili
+  dalle Impostazioni; icone tray come accesso rapido alle impostazioni audio;
+  TaskView dalle anteprime; esportazione calendario in formato ICS;
+  disinstallazione completa con `install.sh --uninstall` e checksum SHA-256
+  nella release.
+* **Calendario e assistente**: import ICS con fusi orari, durate ed eccezioni;
+  aggiunta rapida più precisa («per 2 ore», «tra 30 minuti»); «sblocca» non
+  blocca più lo schermo; provider assistente esplicito, mai invii a sorpresa.
+* Salvaschermo che non si chiude subito e può ripartire; risparmio energetico
+  che si ripristina cambiando le impostazioni.
+
 ## v0.2.1 — CP-Desktop
 
 * **Tema macOS**: il menù Start non tocca più la barra — si apre con un piccolo

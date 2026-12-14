@@ -18,8 +18,9 @@ use vetro_ui::Canvas;
 use x11rb::connection::Connection;
 use x11rb::protocol::screensaver::ConnectionExt as ScreenSaverExt;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt,
-    CreateGCAux, CreateWindowAux, EventMask, Gcontext, ImageFormat, KeyButMask, PropMode,
+    Atom, AtomEnum, ClientMessageEvent, ConnectionExt,
+    CreateGCAux, CreateWindowAux, EventMask, Gcontext, GrabMode, ImageFormat, InputFocus,
+    KeyButMask, PropMode,
     Window, WindowClass,
 };
 use x11rb::protocol::Event as XEvent;
@@ -66,6 +67,8 @@ pub struct X11Platform {
     scale: f32,
     atoms: Atoms,
     surfaces: HashMap<u32, SurfaceData>,
+    /// Window holding our keyboard grab (a flyout with a text field).
+    grabbed: Option<Window>,
     next_id: u32,
     keysyms: Vec<u32>,
     keycode_min: u8,
@@ -126,6 +129,7 @@ impl X11Platform {
             scale: detect_scale(),
             atoms,
             surfaces: HashMap::new(),
+            grabbed: None,
             next_id: 1,
             keysyms: mapping.keysyms,
             keycode_min,
@@ -328,13 +332,19 @@ impl Platform for X11Platform {
                 let x = (centre - width_px as f32 / 2.0)
                     .clamp(0.0, (self.screen_width_px().saturating_sub(width_px)) as f32)
                     as i16;
-                let y = (self.screen_height_px() as f32
-                    - height_px as f32
-                    - spec.margin_bottom * self.scale)
-                    .max(0.0) as i16;
+                let y = match spec.anchor {
+                    Anchor::Top => (spec.margin_bottom * self.scale).max(0.0) as i16,
+                    _ => (self.screen_height_px() as f32
+                        - height_px as f32
+                        - spec.margin_bottom * self.scale)
+                        .max(0.0) as i16,
+                };
                 (x, y)
             }
-            SurfaceKind::Window => (0, 0),
+            SurfaceKind::Window => (
+                (self.screen_width_px().saturating_sub(width_px) / 2) as i16,
+                (self.screen_height_px().saturating_sub(height_px) / 2) as i16,
+            ),
             SurfaceKind::Overlay => (0, 0),
         };
 
@@ -351,6 +361,7 @@ impl Platform for X11Platform {
                     | EventMask::LEAVE_WINDOW
                     | EventMask::KEY_PRESS
                     | EventMask::KEY_RELEASE
+                    | EventMask::STRUCTURE_NOTIFY
                     | EventMask::FOCUS_CHANGE,
             );
 
@@ -425,15 +436,28 @@ impl Platform for X11Platform {
             }
         }
 
-        if matches!(spec.kind, SurfaceKind::Window) {
-            let _ = self.conn.change_window_attributes(
+        self.conn.map_window(window).map_err(|e| e.to_string())?;
+        if spec.kind == SurfaceKind::Flyout && spec.keyboard {
+            // Override-redirect popups get no focus from the WM: grab the
+            // keyboard so Start search / quick-add typing reaches the flyout
+            // instead of leaking into the app underneath. Released on close.
+            if let Ok(cookie) = self.conn.grab_keyboard(
+                true,
                 window,
-                &ChangeWindowAttributesAux::new()
-                    .event_mask(EventMask::KEY_PRESS | EventMask::KEY_RELEASE),
+                x11rb::CURRENT_TIME,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            ) {
+                let _ = cookie.reply();
+            }
+            self.grabbed = Some(window);
+        } else if spec.kind == SurfaceKind::Window {
+            let _ = self.conn.set_input_focus(
+                InputFocus::PARENT,
+                window,
+                x11rb::CURRENT_TIME,
             );
         }
-
-        self.conn.map_window(window).map_err(|e| e.to_string())?;
         let _ = self.conn.flush();
         self.surfaces.insert(
             id,
@@ -449,6 +473,10 @@ impl Platform for X11Platform {
 
     fn destroy_surface(&mut self, id: SurfaceId) {
         if let Some(data) = self.surfaces.remove(&id.0) {
+            if self.grabbed == Some(data.window) {
+                let _ = self.conn.ungrab_keyboard(x11rb::CURRENT_TIME);
+                self.grabbed = None;
+            }
             let _ = self.conn.destroy_window(data.window);
             let _ = self.conn.flush();
         }
@@ -506,6 +534,18 @@ impl Platform for X11Platform {
     }
 
     fn poll(&mut self, timeout: Duration) -> Result<Vec<PlatformEvent>, String> {
+        // Events already buffered by x11rb (after synchronous replies) must
+        // not wait for the socket to become readable again.
+        let mut buffered = Vec::new();
+        while let Some(event) = self.conn.poll_for_event().map_err(|e| e.to_string())? {
+            self.translate(event, &mut buffered);
+            if buffered.len() > 256 {
+                break;
+            }
+        }
+        if !buffered.is_empty() {
+            return Ok(buffered);
+        }
         let fd = self.conn.stream().as_raw_fd();
         let mut descriptor = libc::pollfd {
             fd,
@@ -674,10 +714,10 @@ impl Platform for X11Platform {
     }
 
     fn show_desktop(&mut self) {
-        // `_NET_SHOWING_DESKTOP` is what wmctrl and most window managers honour.
+        // EWMH: _NET_SHOWING_DESKTOP is a ClientMessage to the root window,
+        // not a property write (writing the property is a no-op).
         if let Ok(atom) = intern(&self.conn, b"_NET_SHOWING_DESKTOP") {
-            let _ = self.change_cardinals(self.root, atom, &[1]);
-            let _ = self.conn.flush();
+            let _ = self.send_ewmh(self.root, atom, [1, 0, 0, 0, 0]);
         }
     }
 }
@@ -766,6 +806,35 @@ impl X11Platform {
                             height: data.height as f32 / self.scale,
                         });
                     }
+                }
+            }
+            XEvent::ConfigureNotify(ev) => {
+                if let Some(id) = self.surface_for_window(ev.window) {
+                    if let Some(data) = self.surfaces.get_mut(&id) {
+                        data.width = ev.width as u32;
+                        data.height = ev.height as u32;
+                    }
+                    out.push(PlatformEvent::Configure {
+                        id: SurfaceId(id),
+                        width: ev.width as f32 / self.scale,
+                        height: ev.height as f32 / self.scale,
+                    });
+                }
+            }
+            XEvent::FocusIn(ev) => {
+                if let Some(id) = self.surface_for_window(ev.event) {
+                    out.push(PlatformEvent::Focus {
+                        id: SurfaceId(id),
+                        focused: true,
+                    });
+                }
+            }
+            XEvent::FocusOut(ev) => {
+                if let Some(id) = self.surface_for_window(ev.event) {
+                    out.push(PlatformEvent::Focus {
+                        id: SurfaceId(id),
+                        focused: false,
+                    });
                 }
             }
             XEvent::ClientMessage(ev) => {

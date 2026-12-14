@@ -8,7 +8,7 @@ use std::time::Instant;
 use vetro_calendar::store::CalendarStore;
 use vetro_core::config::Config;
 use vetro_core::theme::Theme;
-use vetro_shell::platform::{self, Platform, PlatformEvent, SurfaceSpec};use vetro_ui::calendar_view::{self, CalendarAction, CalendarState};
+use vetro_shell::platform::{self, PlatformEvent, SurfaceSpec};use vetro_ui::calendar_view::{self, CalendarAction, CalendarState};
 use vetro_ui::{Canvas, Ui};
 
 fn main() {
@@ -23,7 +23,7 @@ fn run() -> Result<(), String> {
     for warning in warnings {
         eprintln!("vetro-calendar: {warning}");
     }
-    let mut theme = Theme::from_config(&config);
+    let theme = Theme::from_config(&config);
     let mut platform = platform::connect()?;
     let scale = platform.scale();
     let (width, height) = (980.0, 660.0);
@@ -103,8 +103,10 @@ fn run() -> Result<(), String> {
             match event {
                 PlatformEvent::Pointer { x, y, .. } => ui.set_pointer(x, y, true),
                 PlatformEvent::Leave { .. } => ui.pointer_leave(),
-                PlatformEvent::Button { x, y, pressed, .. } => {
-                    if pressed {
+                PlatformEvent::Button { x, y, button, pressed, .. } => {
+                    if button != 1 {
+                        // right/middle are not clicks
+                    } else if pressed {
                         ui.pointer_down(x, y);
                     } else {
                         ui.pointer_up(x, y);

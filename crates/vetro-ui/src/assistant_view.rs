@@ -14,6 +14,11 @@ use vetro_core::i18n::{tr, Lang};
 pub const WIDTH: f32 = 480.0;
 pub const HEIGHT: f32 = 260.0;
 
+/// Flyout size clamped to the available screen area.
+pub fn size_clamped(max_w: f32, max_h: f32) -> (f32, f32) {
+    (WIDTH.min(max_w.max(0.0)), HEIGHT.min(max_h.max(0.0)))
+}
+
 pub struct AssistantState {
     pub query: String,
     /// The answer shown under the field, wrapped in at most a few lines.
@@ -24,6 +29,9 @@ pub struct AssistantState {
     pub error: Option<String>,
     pub lang: Lang,
     pub anim: f32,
+    /// Most wrapped answer lines to show. The shell should set this from
+    /// `cfg.assistant.max_lines` when opening the flyout.
+    pub max_lines: u32,
 }
 
 impl Default for AssistantState {
@@ -36,6 +44,7 @@ impl Default for AssistantState {
             error: None,
             lang: Lang::It,
             anim: 0.0,
+            max_lines: 6,
         }
     }
 }
@@ -63,6 +72,7 @@ impl AssistantState {
 pub fn draw(ui: &mut Ui, state: &mut AssistantState) -> bool {
     let theme = ui.theme.clone();
     let bounds = ui.canvas.bounds();
+    ui.block(bounds);
     let anim = state.anim.clamp(0.0, 1.0);
     let panel = bounds.inset(4.0).shifted(0.0, (1.0 - anim) * 8.0);
 
@@ -74,7 +84,7 @@ pub fn draw(ui: &mut Ui, state: &mut AssistantState) -> bool {
     ui.canvas
         .stroke_round_top(panel, theme.radius_lg, 1.0, theme.stroke.fade(anim));
 
-    let mut submit = false;
+    let submit = false;
 
     // The sparkle and the field, like the Siri bar.
     let header = Rect::new(panel.x + 16.0, panel.y + 14.0, panel.w - 32.0, 28.0);
@@ -106,21 +116,25 @@ pub fn draw(ui: &mut Ui, state: &mut AssistantState) -> bool {
         panel.w - 32.0,
         (panel.bottom() - answer_top - 34.0).max(20.0),
     );
+    // Wrap to the flyout width, capped by the configured line count and by
+    // what actually fits; a cut answer ends with an ellipsis.
+    let fits = (answer_area.h / 20.0).floor().max(1.0) as usize;
+    let cap = (state.max_lines.clamp(1, 12) as usize).min(fits);
     if let Some(answer) = &state.answer {
+        let lines = wrap_lines(ui, answer, answer_area.w, 13.0, cap);
         let mut y = answer_area.y;
-        for line in answer.lines().take(6) {
-            let shown = ui.canvas.ellipsize(line, 13.0, answer_area.w);
+        for line in &lines {
             ui.canvas
-                .text(y_left(answer_area), y, &shown, 13.0, theme.text);
+                .text(y_left(answer_area), y, line, 13.0, theme.text);
             y += 20.0;
-            if y > answer_area.bottom() {
-                break;
-            }
         }
     } else if let Some(error) = &state.error {
-        let shown = ui.canvas.ellipsize(error, 12.0, answer_area.w);
-        ui.canvas
-            .text(answer_area.x, answer_area.y + 4.0, &shown, 12.0, theme.danger);
+        let lines = wrap_lines(ui, error, answer_area.w, 12.0, cap.min(3));
+        let mut y = answer_area.y + 4.0;
+        for line in &lines {
+            ui.canvas.text(answer_area.x, y, line, 12.0, theme.danger);
+            y += 18.0;
+        }
     }
 
     // Footer: the model that answered, and a hint for Enter.
@@ -147,6 +161,85 @@ fn y_left(rect: Rect) -> f32 {
     rect.x
 }
 
+/// Word-wrap `text` to `width` using real text widths, at most `cap` lines.
+/// Words longer than a line are broken by character. When text is cut, the
+/// last line ends with an ellipsis.
+fn wrap_lines(ui: &mut Ui, text: &str, width: f32, px: f32, cap: usize) -> Vec<String> {
+    let paragraphs: Vec<&str> = text.lines().collect();
+    let mut lines: Vec<String> = Vec::new();
+    let mut truncated = false;
+    'outer: for (index, paragraph) in paragraphs.iter().enumerate() {
+        if paragraph.trim().is_empty() {
+            if !lines.is_empty() && lines.len() < cap {
+                lines.push(String::new());
+            }
+            continue;
+        }
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            // Break a single over-long word into fitting chunks.
+            let mut rest = word;
+            while ui.canvas.text_width(rest, px) > width {
+                if !current.is_empty() {
+                    lines.push(std::mem::take(&mut current));
+                    if lines.len() >= cap {
+                        truncated = true;
+                        break 'outer;
+                    }
+                }
+                let mut end = 0;
+                for (index, ch) in rest.char_indices() {
+                    if ui.canvas.text_width(&rest[..index + ch.len_utf8()], px) > width {
+                        break;
+                    }
+                    end = index + ch.len_utf8();
+                }
+                if end == 0 {
+                    end = rest.chars().next().map_or(0, |ch| ch.len_utf8());
+                }
+                lines.push(rest[..end].to_string());
+                if lines.len() >= cap {
+                    truncated = true;
+                    break 'outer;
+                }
+                rest = &rest[end..];
+            }
+            if current.is_empty() {
+                current.push_str(rest);
+            } else if ui.canvas.text_width(&format!("{current} {rest}"), px) <= width {
+                current.push(' ');
+                current.push_str(rest);
+            } else {
+                lines.push(std::mem::take(&mut current));
+                if lines.len() >= cap {
+                    truncated = true;
+                    break 'outer;
+                }
+                current.push_str(rest);
+            }
+        }
+        if !current.is_empty() {
+            lines.push(current);
+            if lines.len() >= cap {
+                truncated = paragraphs[index + 1..]
+                    .iter()
+                    .any(|line| !line.trim().is_empty());
+                break;
+            }
+        }
+    }
+    lines.truncate(cap.max(1));
+    if truncated {
+        if let Some(last) = lines.last_mut() {
+            while !last.is_empty() && ui.canvas.text_width(&format!("{last}…"), px) > width {
+                last.pop();
+            }
+            last.push('…');
+        }
+    }
+    lines
+}
+
 /// Keyboard: type, Backspace, Enter to ask, Escape to close.
 pub fn handle_key(
     state: &mut AssistantState,
@@ -159,7 +252,8 @@ pub fn handle_key(
     match key.keysym {
         sym::ESCAPE => Some(AssistantAction::Close),
         sym::RETURN | sym::KP_ENTER => {
-            if state.query.trim().is_empty() {
+            // No resubmitting while an answer is already on its way.
+            if state.thinking || state.query.trim().is_empty() {
                 return None;
             }
             state.thinking = true;
@@ -172,8 +266,10 @@ pub fn handle_key(
         }
         _ => {
             if let Some(c) = key.text {
-                if !key.ctrl && !key.alt {
-                    state.query.push(c);
+                if !key.ctrl && !key.alt && !c.is_control() {
+                    if state.query.chars().count() < 512 {
+                        state.query.push(c);
+                    }
                 }
             }
             None
@@ -193,4 +289,32 @@ pub fn caret(ui: &mut Ui, state: &AssistantState, field: Rect) {
     ui.canvas
         .line(x, field.center_y() - 7.0, x, field.center_y() + 7.0, 1.3, ui.theme.accent);
     let _ = Cursor::Text;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(keysym: u32, text: Option<char>) -> vetro_core::KeyPress {
+        vetro_core::KeyPress {
+            keysym,
+            text,
+            pressed: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn enter_while_thinking_does_not_resubmit_and_input_is_capped() {
+        let mut state = AssistantState {
+            query: "ciao".to_string(),
+            thinking: true,
+            ..Default::default()
+        };
+        assert!(handle_key(&mut state, key(vetro_core::keys::sym::RETURN, None)).is_none());
+        state.thinking = false;
+        state.query = "x".repeat(512);
+        handle_key(&mut state, key(0x79, Some('y')));
+        assert_eq!(state.query.chars().count(), 512);
+    }
 }

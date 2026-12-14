@@ -33,16 +33,29 @@ struct ShmBuffer {
 }
 
 impl ShmBuffer {
+    /// Canvas pixels are RGBA; `Argb8888` in little-endian memory is BGRA,
+    /// so red and blue swap while copying (same shuffle the X11 backend does).
     fn write(&mut self, data: &[u8]) {
         let count = data.len().min(self.len);
+        let pixels = count / 4;
         unsafe {
-            std::ptr::copy_nonoverlapping(data.as_ptr(), self.ptr, count);
+            for index in 0..pixels {
+                let src = data.as_ptr().add(index * 4);
+                let dst = self.ptr.add(index * 4);
+                *dst = *src.add(2);
+                *dst.add(1) = *src.add(1);
+                *dst.add(2) = *src;
+                *dst.add(3) = *src.add(3);
+            }
         }
     }
 }
 
 impl Drop for ShmBuffer {
     fn drop(&mut self) {
+        // Destroy the protocol object too, or every resize leaks a wl_buffer
+        // on the compositor side.
+        self.buffer.destroy();
         unsafe {
             libc::munmap(self.ptr as *mut libc::c_void, self.len);
         }
@@ -82,9 +95,11 @@ pub struct WlState {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     keymap: Option<XkbMapper>,
     pointer_surface: Option<u32>,
+    keyboard_surface: Option<u32>,
     pointer_position: (f32, f32),
     scale: f32,
-    shm_format_ok: bool,
+    /// Largest output size reported by wl_output, in logical pixels.
+    output_size: Option<(f32, f32)>,
 }
 
 impl WaylandPlatform {
@@ -126,17 +141,22 @@ impl WaylandPlatform {
             keyboard: Some(keyboard),
             keymap: None,
             pointer_surface: None,
+            keyboard_surface: None,
             pointer_position: (0.0, 0.0),
             scale: detect_scale(),
-            shm_format_ok: false,
+            output_size: None,
         };
 
-        Ok(WaylandPlatform {
+        let mut platform = WaylandPlatform {
             conn,
             queue,
             state,
             next_id: 1,
-        })
+        };
+        // One roundtrip so wl_output mode events land before the shell asks
+        // for the screen size.
+        let _ = platform.queue.roundtrip(&mut platform.state);
+        Ok(platform)
     }
 
     fn flush(&mut self) {
@@ -184,21 +204,35 @@ impl Platform for WaylandPlatform {
         let mut anchor = match spec.anchor {
             Anchor::Bottom => zwlr_layer_surface_v1::Anchor::Bottom,
             Anchor::Top => zwlr_layer_surface_v1::Anchor::Top,
-            Anchor::Center => zwlr_layer_surface_v1::Anchor::Bottom,
+            // No edge anchor: the compositor centres the surface. An overlay
+            // instead anchors to every edge so it covers the whole output.
+            Anchor::Center if spec.kind == SurfaceKind::Overlay => {
+                zwlr_layer_surface_v1::Anchor::Top
+                    | zwlr_layer_surface_v1::Anchor::Bottom
+                    | zwlr_layer_surface_v1::Anchor::Left
+                    | zwlr_layer_surface_v1::Anchor::Right
+            }
+            Anchor::Center => zwlr_layer_surface_v1::Anchor::empty(),
         };
         if spec.kind == SurfaceKind::Panel {
             anchor |= zwlr_layer_surface_v1::Anchor::Left | zwlr_layer_surface_v1::Anchor::Right;
-        } else if spec.offset_x == 0.0 {
-            // Centred flyouts: a lone Bottom anchor lets the compositor centre it.
-        } else {
+        } else if spec.kind == SurfaceKind::Flyout && spec.offset_x != 0.0 {
             anchor |= zwlr_layer_surface_v1::Anchor::Left;
         }
         layer_surface.set_anchor(anchor);
         if spec.kind == SurfaceKind::Panel && spec.exclusive > 0.0 {
             layer_surface.set_exclusive_zone(spec.exclusive.round() as i32);
         }
-        if spec.margin_bottom != 0.0 {
-            layer_surface.set_margin(0, 0, spec.margin_bottom.round() as i32, 0);
+        let edge_margin = spec.margin_bottom.round().max(0.0) as i32;
+        let left_margin = if spec.offset_x != 0.0 {
+            spec.margin_left.round().max(0.0) as i32
+        } else {
+            0
+        };
+        match spec.anchor {
+            Anchor::Top => layer_surface.set_margin(edge_margin, 0, 0, left_margin),
+            Anchor::Bottom => layer_surface.set_margin(0, 0, edge_margin, left_margin),
+            Anchor::Center => layer_surface.set_margin(0, 0, 0, 0),
         }
         // Layer surface sizes are in surface-local (logical) pixels; zero asks
         // the compositor for the whole width, which is what the panel wants.
@@ -209,11 +243,20 @@ impl Platform for WaylandPlatform {
         };
         let logical_height = spec.height.round().max(1.0) as u32;
         layer_surface.set_size(logical_width, logical_height);
-        if spec.kind == SurfaceKind::Panel || spec.kind == SurfaceKind::Window {
-            layer_surface.set_keyboard_interactivity(
-                zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand,
-            );
-        }
+        // Flyouts with a text field (Start search, calendar quick-add,
+        // assistant) must actually receive keys: Exclusive while open.
+        // Preview popups ask for no keyboard so hovering never steals typing.
+        let interactivity = match spec.kind {
+            SurfaceKind::Flyout if spec.keyboard => {
+                zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive
+            }
+            SurfaceKind::Overlay => zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+            SurfaceKind::Panel | SurfaceKind::Window => {
+                zwlr_layer_surface_v1::KeyboardInteractivity::OnDemand
+            }
+            SurfaceKind::Flyout => zwlr_layer_surface_v1::KeyboardInteractivity::None,
+        };
+        layer_surface.set_keyboard_interactivity(interactivity);
         window.commit();
 
         let scale = self.state.scale;
@@ -238,7 +281,14 @@ impl Platform for WaylandPlatform {
     }
 
     fn destroy_surface(&mut self, id: SurfaceId) {
+        if self.state.keyboard_surface == Some(id.0) {
+            self.state.keyboard_surface = None;
+        }
+        if self.state.pointer_surface == Some(id.0) {
+            self.state.pointer_surface = None;
+        }
         if let Some(surface) = self.state.surfaces.remove(&id.0) {
+            drop(surface.buffers);
             surface.layer.destroy();
             surface.window.destroy();
             self.flush();
@@ -309,12 +359,39 @@ impl Platform for WaylandPlatform {
 
     fn poll(&mut self, timeout: Duration) -> Result<Vec<PlatformEvent>, String> {
         self.flush();
-        // Let the compositor answer, then read what arrived. `read` returns
-        // WouldBlock when the socket is empty, which is the exit condition; this
-        // avoids depending on a pollable file descriptor from the backend.
-        std::thread::sleep(timeout.min(Duration::from_millis(50)));
+        if self.state.events.is_empty() {
+            // Sleep on the compositor socket for the caller's real timeout:
+            // input wakes us immediately, and an idle panel does not redraw
+            // twenty times a second just to check for events.
+            use std::os::fd::AsRawFd;
+            let fd = self.conn.backend().poll_fd().as_raw_fd();
+            let mut descriptor = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let millis = timeout.as_millis().min(i32::MAX as u128) as i32;
+            let ready = unsafe { libc::poll(&mut descriptor, 1, millis) };
+            if ready < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(format!("wayland poll: {err}"));
+                }
+            }
+            if descriptor.revents & (libc::POLLERR | libc::POLLHUP) != 0 {
+                self.state.events.push(PlatformEvent::Disconnected);
+                return Ok(std::mem::take(&mut self.state.events));
+            }
+        }
         if let Some(guard) = self.conn.prepare_read() {
-            let _ = guard.read();
+            match guard.read() {
+                Ok(_) => {}
+                Err(wayland_client::backend::WaylandError::Io(err))
+                    if err.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => {
+                    self.state.events.push(PlatformEvent::Disconnected);
+                }
+            }
         }
         self.flush();
         Ok(std::mem::take(&mut self.state.events))
@@ -346,7 +423,8 @@ impl Platform for WaylandPlatform {
     }
 
     fn screen_size(&mut self) -> Option<(f32, f32)> {
-        None
+        self.flush();
+        self.state.output_size
     }
 }
 
@@ -356,8 +434,11 @@ fn allocate_buffer(
     width: u32,
     height: u32,
 ) -> Option<ShmBuffer> {
-    let stride = width * 4;
-    let len = (stride as usize) * (height as usize);
+    let stride = width.checked_mul(4)?;
+    let len = (stride as usize).checked_mul(height as usize)?;
+    if len == 0 || len > 512 * 1024 * 1024 {
+        return None;
+    }
     let fd = unsafe { libc::memfd_create(b"vetro-shm\0".as_ptr() as *const libc::c_char, libc::MFD_CLOEXEC) };
     if fd < 0 {
         return None;
@@ -445,9 +526,42 @@ ignore_events!(
     wl_shm::WlShm,
     wl_shm_pool::WlShmPool,
     wl_seat::WlSeat,
-    wl_output::WlOutput,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
 );
+
+impl Dispatch<wl_output::WlOutput, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Mode {
+            flags,
+            width,
+            height,
+            ..
+        } = event
+        {
+            let current = matches!(
+                flags,
+                wayland_client::WEnum::Value(mode) if mode.contains(wl_output::Mode::Current)
+            );
+            if current && width > 0 && height > 0 {
+                let size = (width as f32 / state.scale, height as f32 / state.scale);
+                let bigger = state
+                    .output_size
+                    .map(|(w, h)| size.0 * size.1 > w * h)
+                    .unwrap_or(true);
+                if bigger {
+                    state.output_size = Some(size);
+                }
+            }
+        }
+    }
+}
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WlState {
     fn event(
@@ -519,6 +633,17 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, u32> for WlState {
                 }
             }
             zwlr_layer_surface_v1::Event::Closed => {
+                if state.keyboard_surface == Some(*data) {
+                    state.keyboard_surface = None;
+                }
+                if state.pointer_surface == Some(*data) {
+                    state.pointer_surface = None;
+                }
+                if let Some(surface) = state.surfaces.remove(data) {
+                    drop(surface.buffers);
+                    surface.layer.destroy();
+                    surface.window.destroy();
+                }
                 state.events.push(PlatformEvent::CloseRequest {
                     id: SurfaceId(*data),
                 });
@@ -553,8 +678,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
                 if let Some(id) = state.pointer_surface {
                     state.events.push(PlatformEvent::Pointer {
                         id: SurfaceId(id),
-                        x: surface_x as f32 / state.scale,
-                        y: surface_y as f32 / state.scale,
+                        x: surface_x as f32,
+                        y: surface_y as f32,
                     });
                 }
             }
@@ -574,8 +699,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
                 if let Some(id) = state.pointer_surface {
                     state.events.push(PlatformEvent::Pointer {
                         id: SurfaceId(id),
-                        x: surface_x as f32 / state.scale,
-                        y: surface_y as f32 / state.scale,
+                        x: surface_x as f32,
+                        y: surface_y as f32,
                     });
                 }
             }
@@ -589,22 +714,32 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
                     let (x, y) = state.pointer_position;
                     state.events.push(PlatformEvent::Button {
                         id: SurfaceId(id),
-                        x: x / state.scale,
-                        y: y / state.scale,
-                        button: (button.saturating_sub(0x110)) as u8 + 1,
+                        x,
+                        y,
+                        // evdev codes: BTN_LEFT 0x110, BTN_RIGHT 0x111,
+                        // BTN_MIDDLE 0x112; X11 numbering is 1/3/2.
+                        button: match button {
+                            0x110 => 1,
+                            0x112 => 2,
+                            0x111 => 3,
+                            other => (other.saturating_sub(0x110) as u8).saturating_add(1),
+                        },
                         pressed,
                     });
                 }
             }
             wl_pointer::Event::Axis { axis, value, .. } => {
+                if value == 0.0 {
+                    return;
+                }
                 if let (Some(id), wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll)) =
                     (state.pointer_surface, axis)
                 {
                     let (x, y) = state.pointer_position;
                     state.events.push(PlatformEvent::Scroll {
                         id: SurfaceId(id),
-                        x: x / state.scale,
-                        y: y / state.scale,
+                        x,
+                        y,
                         dy: if value > 0.0 { -1.0 } else { 1.0 },
                     });
                 }
@@ -647,6 +782,35 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WlState {
                     state.keymap = Some(mapper);
                 }
             }
+            wl_keyboard::Event::Enter { surface, .. } => {
+                state.keyboard_surface = state
+                    .surfaces
+                    .values()
+                    .find(|entry| entry.window == surface)
+                    .map(|entry| entry.id);
+                if let Some(id) = state.keyboard_surface {
+                    state.events.push(PlatformEvent::Focus {
+                        id: SurfaceId(id),
+                        focused: true,
+                    });
+                }
+            }
+            wl_keyboard::Event::Leave { surface, .. } => {
+                let left = state
+                    .surfaces
+                    .values()
+                    .find(|entry| entry.window == surface)
+                    .map(|entry| entry.id);
+                if state.keyboard_surface == left {
+                    state.keyboard_surface = None;
+                }
+                if let Some(id) = left {
+                    state.events.push(PlatformEvent::Focus {
+                        id: SurfaceId(id),
+                        focused: false,
+                    });
+                }
+            }
             wl_keyboard::Event::Key {
                 key, state: key_state, ..
             } => {
@@ -658,11 +822,24 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WlState {
                     Some(mapper) => mapper.handle(key, pressed),
                     None => return,
                 };
+                // Route to the surface the compositor gave keyboard focus;
+                // before any Enter arrives, prefer the newest flyout, then a
+                // window, then the panel (never an arbitrary HashMap entry).
                 let id = state
-                    .surfaces
-                    .values()
-                    .find(|entry| matches!(entry.kind, SurfaceKind::Panel | SurfaceKind::Window))
-                    .map(|entry| entry.id);
+                    .keyboard_surface
+                    .filter(|id| state.surfaces.contains_key(id))
+                    .or_else(|| {
+                        [SurfaceKind::Flyout, SurfaceKind::Overlay, SurfaceKind::Window, SurfaceKind::Panel]
+                            .iter()
+                            .find_map(|kind| {
+                                state
+                                    .surfaces
+                                    .values()
+                                    .filter(|entry| entry.kind == *kind)
+                                    .map(|entry| entry.id)
+                                    .max()
+                            })
+                    });
                 if let Some(id) = id {
                     state.events.push(PlatformEvent::Key {
                         id: SurfaceId(id),

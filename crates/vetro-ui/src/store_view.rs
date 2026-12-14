@@ -14,6 +14,12 @@ use vetro_core::store_catalog::{self, Format, StoreApp, CATEGORIES};
 pub const WIDTH: f32 = 980.0;
 pub const HEIGHT: f32 = 620.0;
 
+/// Window size clamped to the available screen area, so small or scaled
+/// displays never get a flyout larger than the screen.
+pub fn size_clamped(max_w: f32, max_h: f32) -> (f32, f32) {
+    (WIDTH.min(max_w.max(0.0)), HEIGHT.min(max_h.max(0.0)))
+}
+
 pub struct StoreState {
     pub category: String,
     pub query: String,
@@ -26,6 +32,11 @@ pub struct StoreState {
     pub status: Option<String>,
     pub loading: bool,
     pub lang: Lang,
+    /// Decoded app icons, so a frame never resolves/decodes from disk.
+    pub icons: widgets::AppIcons,
+    /// Height of the list as last drawn; keyboard scrolling uses the real
+    /// row count instead of assuming the default window size.
+    pub list_height: f32,
 }
 
 impl StoreState {
@@ -47,12 +58,13 @@ impl StoreState {
             status: None,
             loading: false,
             lang: Lang::It,
+            icons: widgets::AppIcons::new(),
+            list_height: 0.0,
         }
     }
 
-    /// The apps the list shows right now. Owned, so drawing never holds a
-    /// borrow of the state while it changes it.
-    pub fn visible(&self) -> Vec<StoreApp> {
+    /// The apps the list shows right now, as references (no cloning).
+    fn visible_refs(&self) -> Vec<&StoreApp> {
         store_catalog::filter(
             &self.apps,
             &self.category,
@@ -60,17 +72,19 @@ impl StoreState {
             &self.formats,
             self.only_installed,
         )
-        .into_iter()
-        .cloned()
-        .collect()
+    }
+
+    /// The apps the list shows right now. Owned, for callers outside drawing.
+    pub fn visible(&self) -> Vec<StoreApp> {
+        self.visible_refs().into_iter().cloned().collect()
     }
 
     pub fn selected_app(&self) -> Option<StoreApp> {
-        self.visible().get(self.selected).cloned()
+        self.visible_refs().get(self.selected).map(|app| (*app).clone())
     }
 
     pub fn refresh_selection(&mut self) {
-        let count = self.visible().len();
+        let count = self.visible_refs().len();
         if count == 0 {
             self.selected = 0;
             self.scroll = 0;
@@ -97,6 +111,7 @@ pub fn draw(
     let lang = state.lang;
     let bounds = ui.canvas.bounds();
     ui.canvas.clear(theme.flyout_bg());
+    ui.block(bounds);
     let mut action = None;
 
     // Title bar.
@@ -229,7 +244,16 @@ pub fn draw(
 
     // Middle: the list, by rows so nothing is clipped.
     state.refresh_selection();
-    let visible = state.visible();
+    state.list_height = list.h;
+    // Filtered once per draw, as references; field borrows keep the rest of
+    // the state (selection, scroll, icon cache) mutable while drawing.
+    let visible = store_catalog::filter(
+        &state.apps,
+        &state.category,
+        &state.query,
+        &state.formats,
+        state.only_installed,
+    );
     let row_height = 56.0;
     let rows = (list.h / row_height).floor().max(1.0) as u32;
     let max_scroll = (visible.len() as u32).saturating_sub(rows);
@@ -274,12 +298,8 @@ pub fn draw(
             );
         }
         let icon_box = Rect::new(rect.x + 8.0, rect.y + 8.0, 32.0, 32.0);
-        match app.icon.as_deref().and_then(vetro_core::apps::resolve_icon) {
-            Some(path) => {
-                if let Some(pixmap) = crate::canvas::Canvas::load_png(&path) {
-                    ui.canvas.draw_image(&pixmap, icon_box, 7.0);
-                }
-            }
+        match state.icons.get(app.icon.as_deref()) {
+            Some(pixmap) => ui.canvas.draw_image(&pixmap, icon_box, 7.0),
             None => crate::panel::letter_tile(ui, icon_box, app.name.chars().next().unwrap_or('?')),
         }
         let name = ui.canvas.ellipsize(&app.name, 13.0, rect.w - 130.0);
@@ -296,15 +316,15 @@ pub fn draw(
             10.5,
             theme.text_secondary,
         );
-        // Format badge on the right, plus a tick when installed.
-        let badge = Rect::new(rect.right() - 78.0, rect.center_y() - 9.0, 68.0, 18.0);
+        // Format badge on the right, plus a tick when installed. The tick
+        // needs a box at least as wide as the icon or `square_centered`
+        // returns nothing and the tick never appears.
+        let badge = Rect::new(rect.right() - 96.0, rect.center_y() - 9.0, 68.0, 18.0);
         ui.canvas.fill_round(badge, 9.0, theme.surface_alt);
         ui.canvas.text_centered(badge, app.format.label(), 9.5, theme.text_secondary);
         if app.installed {
-            if let Some(tick) = Rect::new(rect.right() - 6.0, rect.y, 6.0, rect.h).square_centered(10.0)
-            {
-                icons::draw(&mut ui.canvas, Icon::Check, tick, theme.success);
-            }
+            let tick = Rect::new(rect.right() - 22.0, rect.center_y() - 6.0, 12.0, 12.0);
+            icons::draw(&mut ui.canvas, Icon::Check, tick, theme.success);
         }
         ui.hit(id, rect, Cursor::Pointer);
         if ui.is_clicked(id) {
@@ -318,12 +338,8 @@ pub fn draw(
         .fill_round(preview, theme.radius, theme.surface_alt.fade(0.55));
     if let Some(app) = visible.get(state.selected) {
         let icon_box = Rect::new(preview.x + 16.0, preview.y + 16.0, 48.0, 48.0);
-        match app.icon.as_deref().and_then(vetro_core::apps::resolve_icon) {
-            Some(path) => {
-                if let Some(pixmap) = crate::canvas::Canvas::load_png(&path) {
-                    ui.canvas.draw_image(&pixmap, icon_box, 10.0);
-                }
-            }
+        match state.icons.get(app.icon.as_deref()) {
+            Some(pixmap) => ui.canvas.draw_image(&pixmap, icon_box, 10.0),
             None => crate::panel::letter_tile(ui, icon_box, app.name.chars().next().unwrap_or('?')),
         }
         let name = ui.canvas.ellipsize(&app.name, 15.0, preview.w - 90.0);
@@ -391,6 +407,7 @@ pub fn draw(
         // Install the preferred format first, when several match.
         let same_name: Vec<&StoreApp> = visible
             .iter()
+            .copied()
             .filter(|other| other.name == app.name && !other.installed)
             .collect();
         if same_name.len() > 1 {
@@ -460,17 +477,98 @@ pub fn handle_key(state: &mut StoreState, key: vetro_core::KeyPress) -> Option<S
             None
         }
         sym::DOWN => {
-            let count = state.visible().len();
+            let count = state.visible_refs().len();
             if count > 0 && state.selected + 1 < count {
                 state.selected += 1;
             }
-            let rows = (630.0 / 56.0) as u32;
+            // Rows that actually fit, from the last drawn list height.
+            let height = if state.list_height > 0.0 {
+                state.list_height
+            } else {
+                HEIGHT - 62.0
+            };
+            let rows = (height / 56.0).floor().max(1.0) as u32;
             if state.selected as u32 >= state.scroll + rows {
                 state.scroll = state.selected as u32 + 1 - rows;
             }
             None
         }
-        sym::RETURN | sym::KP_ENTER => Some(StoreAction::Install(state.selected)),
-        _ => None,
+        sym::RETURN | sym::KP_ENTER => {
+            // Enter opens an installed app; it must not reinstall it.
+            match state.visible_refs().get(state.selected) {
+                Some(app) if app.installed => Some(StoreAction::Open(state.selected)),
+                Some(_) => Some(StoreAction::Install(state.selected)),
+                None => None,
+            }
+        }
+        sym::BACKSPACE => {
+            if state.query.pop().is_some() {
+                state.selected = 0;
+                state.scroll = 0;
+            }
+            None
+        }
+        _ => {
+            if let Some(c) = key.text {
+                if !key.ctrl && !key.alt && !c.is_control() {
+                    if state.query.chars().count() < 128 {
+                        state.query.push(c);
+                        state.selected = 0;
+                        state.scroll = 0;
+                    }
+                }
+            }
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(installed: bool) -> StoreApp {
+        StoreApp {
+            id: "org.example.App".to_string(),
+            name: "Example".to_string(),
+            summary: String::new(),
+            description: String::new(),
+            category: "All".to_string(),
+            format: Format::Flatpak,
+            installed,
+            icon: None,
+        }
+    }
+
+    fn key(keysym: u32, text: Option<char>) -> vetro_core::KeyPress {
+        vetro_core::KeyPress {
+            keysym,
+            text,
+            pressed: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn enter_opens_installed_and_installs_others() {
+        let mut state = StoreState::new(vec![app(true)], vec![Format::Flatpak], Format::Flatpak, false);
+        assert!(matches!(
+            handle_key(&mut state, key(vetro_core::keys::sym::RETURN, None)),
+            Some(StoreAction::Open(0))
+        ));
+        state.apps[0].installed = false;
+        assert!(matches!(
+            handle_key(&mut state, key(vetro_core::keys::sym::RETURN, None)),
+            Some(StoreAction::Install(0))
+        ));
+    }
+
+    #[test]
+    fn query_is_capped() {
+        let mut state = StoreState::new(Vec::new(), vec![Format::Flatpak], Format::Flatpak, false);
+        for _ in 0..200 {
+            handle_key(&mut state, key(0x61, Some('a')));
+        }
+        assert_eq!(state.query.chars().count(), 128);
     }
 }

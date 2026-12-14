@@ -121,6 +121,11 @@ impl Recurrence {
                 return false;
             }
         }
+        // DTSTART is always the first instance (RFC 5545), even when BYDAY
+        // does not contain its weekday.
+        if day == start.date() {
+            return true;
+        }
         let interval = self.interval.max(1);
         match self.freq {
             Frequency::Daily => {
@@ -129,15 +134,15 @@ impl Recurrence {
             }
             Frequency::Weekly => {
                 let anchor = start.date() - Duration::days(weekday_index(start.weekday()) as i64);
-                let weeks =
-                    (day - anchor).num_days().div_euclid(7) as u32;
+                let weeks = (day - anchor).num_days().div_euclid(7) as u32;
                 if weeks % interval != 0 {
                     return false;
                 }
-                if self.by_day.is_empty() {
+                let valid_days: Vec<u8> = self.by_day.iter().copied().filter(|d| *d <= 6).collect();
+                if valid_days.is_empty() {
                     day.weekday() == start.weekday()
                 } else {
-                    self.by_day.contains(&weekday_index(day.weekday()))
+                    valid_days.contains(&weekday_index(day.weekday()))
                 }
             }
             Frequency::Monthly => {
@@ -173,18 +178,26 @@ impl Recurrence {
         }
         let mut day = from.date().max(start.date());
         let last_day = to.date();
-        // Hard stop against pathological windows (year 10000 and so on).
+        // COUNT in a single pass: count matches before the window once
+        // (arithmetically where possible), then increment while walking.
+        // The old code rescanned from DTSTART for every occurrence: O(n^2).
+        let mut seen: u64 = if self.count.is_some() {
+            self.count_matches_before(start, day)
+        } else {
+            0
+        };
         let mut guard = 0;
         while day <= last_day && guard < 200_000 {
             guard += 1;
             if self.matches(start, day) {
+                if let Some(count) = self.count {
+                    if seen >= count as u64 {
+                        break;
+                    }
+                }
+                seen += 1;
                 let at = day.and_time(start.time());
                 if at >= from && at <= to {
-                    if let Some(count) = self.count {
-                        if self.occurrence_index(start, at) >= count as i64 {
-                            break;
-                        }
-                    }
                     out.push(at);
                 }
             }
@@ -196,26 +209,139 @@ impl Recurrence {
         out
     }
 
-    /// Zero-based position of `at` in the series, used for `COUNT`.
-    fn occurrence_index(&self, start: NaiveDateTime, at: NaiveDateTime) -> i64 {
-        let mut day = start.date();
-        let target = at.date();
-        let mut index = -1;
-        let mut guard = 0;
-        while day <= target && guard < 200_000 {
-            guard += 1;
-            if self.matches(start, day) {
-                index += 1;
-                if day == target {
-                    return index;
-                }
+    /// How many occurrences fall in `[start.date(), day)`.
+    fn count_matches_before(&self, start: NaiveDateTime, day: NaiveDate) -> u64 {
+        if day <= start.date() {
+            return 0;
+        }
+        let interval = self.interval.max(1) as i64;
+        let mut count: u64 = match self.freq {
+            Frequency::Daily => {
+                let days = (day - start.date()).num_days();
+                // Matches at offsets 0, interval, 2*interval, ... < days.
+                ((days + interval - 1) / interval).max(0) as u64
             }
-            match day.succ_opt() {
-                Some(next) => day = next,
-                None => break,
+            Frequency::Weekly => {
+                let anchor = start.date() - Duration::days(weekday_index(start.weekday()) as i64);
+                let valid: Vec<u8> = self.by_day.iter().copied().filter(|d| *d <= 6).collect();
+                let per_week = if valid.is_empty() {
+                    1
+                } else {
+                    let mut days = valid.clone();
+                    days.sort_unstable();
+                    days.dedup();
+                    days.len() as u64
+                };
+                let total_days = (day - anchor).num_days();
+                let full_weeks = total_days.div_euclid(7);
+                let active_weeks = (full_weeks + interval - 1) / interval;
+                let mut count = (active_weeks.max(0) as u64) * per_week;
+                // Partial current week.
+                if full_weeks % interval == 0 {
+                    let week_start = anchor + Duration::days(full_weeks * 7);
+                    let mut cursor = week_start;
+                    while cursor < day {
+                        if self.matches(start, cursor) {
+                            count += 1;
+                        }
+                        match cursor.succ_opt() {
+                            Some(next) => cursor = next,
+                            None => break,
+                        }
+                    }
+                }
+                // Days before DTSTART in the anchor week were counted in the
+                // first full week; subtract matches before the start date.
+                let mut cursor = anchor;
+                while cursor < start.date() {
+                    // matches() is false before start, so check the raw rule.
+                    let raw = if valid.is_empty() {
+                        cursor.weekday() == start.weekday()
+                    } else {
+                        valid.contains(&weekday_index(cursor.weekday()))
+                    };
+                    if raw && count > 0 {
+                        count -= 1;
+                    }
+                    match cursor.succ_opt() {
+                        Some(next) => cursor = next,
+                        None => break,
+                    }
+                }
+                count
+            }
+            Frequency::Monthly | Frequency::Yearly => {
+                // At most one match per month/year: walk those, not days.
+                let mut count = 0u64;
+                let mut cursor = start.date();
+                let mut guard = 0;
+                while cursor < day && guard < 100_000 {
+                    guard += 1;
+                    if self.matches(start, cursor) {
+                        count += 1;
+                    }
+                    let step = match self.freq {
+                        Frequency::Monthly => Duration::days(28 * interval),
+                        _ => Duration::days(365 * interval),
+                    };
+                    // Jump to the same day next period, clamped by matches().
+                    let next = cursor + step;
+                    // Advance to the first day that could match again: scan
+                    // forward at most a month/year boundary window.
+                    let mut probe = next;
+                    let mut advanced = false;
+                    for _ in 0..40 {
+                        if probe >= day {
+                            break;
+                        }
+                        if self.matches(start, probe) {
+                            cursor = probe;
+                            advanced = true;
+                            break;
+                        }
+                        match probe.succ_opt() {
+                            Some(n) => probe = n,
+                            None => break,
+                        }
+                    }
+                    if !advanced {
+                        break;
+                    }
+                }
+                count
+            }
+        };
+        // DTSTART itself is always an occurrence; the arithmetic above may
+        // have missed it when BYDAY excludes its weekday.
+        if self.freq == Frequency::Weekly
+            && !self.by_day.is_empty()
+            && !self
+                .by_day
+                .iter()
+                .any(|d| *d == weekday_index(start.weekday()))
+        {
+            count += 1;
+        }
+        if let Some(until) = self.until {
+            if day > until {
+                // Recount bounded by UNTIL (rare, and UNTIL series are finite).
+                let mut bounded = 0u64;
+                let mut cursor = start.date();
+                let mut guard = 0;
+                while cursor < day && cursor <= until && guard < 200_000 {
+                    guard += 1;
+                    if self.matches(start, cursor) {
+                        bounded += 1;
+                    }
+                    match cursor.succ_opt() {
+                        Some(next) => cursor = next,
+                        None => break,
+                    }
+                }
+                return bounded;
             }
         }
-        index
+        count
     }
 
     /// `FREQ=WEEKLY;BYDAY=MO,WE;INTERVAL=2` — the storage form used by imports.
@@ -228,7 +354,8 @@ impl Recurrence {
             let days: Vec<&str> = self
                 .by_day
                 .iter()
-                .map(|d| match d % 7 {
+                .filter(|d| **d <= 6)
+                .map(|d| match d {
                     0 => "MO",
                     1 => "TU",
                     2 => "WE",
@@ -268,6 +395,7 @@ impl Recurrence {
             let names: Vec<&str> = self
                 .by_day
                 .iter()
+                .filter(|d| **d <= 6)
                 .map(|d| weekday_name(self.by_day_index(*d)))
                 .collect();
             text.push_str(&format!(" on {}", names.join(", ")));
@@ -391,7 +519,39 @@ mod tests {
 
     #[test]
     fn rrule_roundtrip_text() {
-        let rule = Recurrence::weekly().every(2).on_days(vec![Weekday::Mon, Weekday::Wed]);
+        let rule = Recurrence::weekly()
+            .every(2)
+            .on_days(vec![Weekday::Mon, Weekday::Wed]);
         assert_eq!(rule.to_rrule(), "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE");
+    }
+
+    #[test]
+    fn count_with_old_start_and_byday_anchor() {
+        // DTSTART is a Wednesday, BYDAY=MO: DTSTART still counts first.
+        let rule = Recurrence::weekly().on_days(vec![Weekday::Mon]).times(3);
+        let start = dt(2026, 3, 4, 9); // Wednesday
+        let found = rule.occurrences(start, dt(2026, 3, 1, 0), dt(2026, 4, 30, 23));
+        assert_eq!(
+            found,
+            vec![dt(2026, 3, 4, 9), dt(2026, 3, 9, 9), dt(2026, 3, 16, 9)]
+        );
+        // Window far into a counted daily series: single-pass counting.
+        let daily = Recurrence::daily().times(10);
+        let start = dt(2020, 1, 1, 9);
+        assert!(daily
+            .occurrences(start, dt(2026, 1, 1, 0), dt(2026, 12, 31, 23))
+            .is_empty());
+        let found = daily.occurrences(start, dt(2020, 1, 5, 0), dt(2020, 1, 31, 23));
+        assert_eq!(found.len(), 6); // Jan 5..=10
+    }
+
+    #[test]
+    fn invalid_by_day_is_ignored_not_remapped() {
+        let mut rule = Recurrence::weekly();
+        rule.by_day = vec![9];
+        assert_eq!(rule.to_rrule(), "FREQ=WEEKLY;BYDAY=");
+        let start = dt(2026, 3, 2, 9); // Monday
+        let found = rule.occurrences(start, dt(2026, 3, 2, 0), dt(2026, 3, 16, 23));
+        assert_eq!(found.len(), 3);
     }
 }

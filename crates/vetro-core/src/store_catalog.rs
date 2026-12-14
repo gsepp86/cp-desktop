@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     Flatpak,
@@ -60,34 +60,75 @@ pub struct StoreApp {
     pub icon: Option<String>,
 }
 
+/// A package id that is safe to pass as a single argv element: no leading
+/// `-` (option injection: `--classic`, `--allow-unauthenticated`, apt's
+/// `pkg-` removal syntax), no whitespace or shell metacharacters. Flatpak
+/// refs may contain `/` between segments, each segment checked the same way.
+pub fn valid_package_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 255
+        && id.split('/').all(|segment| {
+            !segment.is_empty()
+                && !segment.starts_with('-')
+                && !segment.starts_with('.')
+                && segment
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | ':'))
+        })
+}
+
+/// Percent-encode a query value for a URL.
+pub fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 impl StoreApp {
-    /// What the store runs to install it.
+    /// What the store runs to install it. An id that fails validation yields
+    /// a harmless `false` command instead of a package-manager invocation
+    /// with attacker-controlled flags.
     pub fn install_command(&self) -> (&'static str, Vec<String>) {
-        let parts: Vec<String> = self
-            .id
-            .split('/')
-            .map(|part| part.to_string())
-            .collect();
         match self.format {
             Format::Flatpak => {
-                let mut args = vec!["install".to_string(), "--noninteractive".to_string(), "-y".to_string()];
-                if parts.len() >= 3 {
-                    args.push(parts[0].clone());
-                    args.push(parts[1].clone());
-                    args.push(parts[2].clone());
-                } else {
-                    args.push(self.id.clone());
+                if !valid_package_id(&self.id) {
+                    return ("false", Vec::new());
                 }
-                ("flatpak", args)
+                (
+                    "flatpak",
+                    vec![
+                        "install".to_string(),
+                        "--noninteractive".to_string(),
+                        "-y".to_string(),
+                        "--".to_string(),
+                        // One ref argument, not remote/app/arch split apart.
+                        self.id.clone(),
+                    ],
+                )
             }
-            Format::Snap => (
-                "snap",
-                vec!["install".to_string(), self.id.clone()],
-            ),
+            Format::Snap => {
+                if !valid_package_id(&self.id) {
+                    return ("false", Vec::new());
+                }
+                (
+                    "snap",
+                    vec!["install".to_string(), "--".to_string(), self.id.clone()],
+                )
+            }
             // Native and AppImage packages belong to the distribution.
             Format::Native | Format::AppImage => (
                 "xdg-open",
-                vec![format!("https://flathub.org/apps/search?q={}", self.name)],
+                vec![format!(
+                    "https://flathub.org/apps/search?q={}",
+                    percent_encode(&self.name)
+                )],
             ),
         }
     }
@@ -127,7 +168,10 @@ pub fn load(preferred: Format) -> Vec<StoreApp> {
             .cmp(&(b.format != preferred))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    apps.dedup_by(|a, b| a.id == b.id && a.format == b.format);
+    // Dedupe by (format, id) across the whole list: the same app can come
+    // from several remotes/arches and `dedup_by` only removes neighbours.
+    let mut seen = std::collections::HashSet::new();
+    apps.retain(|app| seen.insert((app.format, app.id.clone())));
     apps
 }
 
@@ -157,10 +201,7 @@ fn native_apps() -> Vec<StoreApp> {
                 .clone()
                 .or_else(|| app.generic_name.clone())
                 .unwrap_or_default(),
-            category: format!(
-                "{}",
-                app.section().label()
-            ),
+            category: app.section().label().to_string(),
             format: Format::Native,
             installed: true,
             icon: app.icon.clone(),
@@ -193,7 +234,7 @@ fn flatpak_apps() -> Vec<StoreApp> {
                 return None;
             }
             Some(StoreApp {
-                installed: installed.iter().any(|app| *app == id),
+                installed: installed.contains(&id),
                 category: category_for(&id, &name, &summary).to_string(),
                 description: summary.clone(),
                 icon: None,
@@ -206,13 +247,13 @@ fn flatpak_apps() -> Vec<StoreApp> {
         .collect()
 }
 
-fn installed_flatpaks() -> Vec<String> {
+fn installed_flatpaks() -> std::collections::HashSet<String> {
     let output = match std::process::Command::new("flatpak")
         .args(["list", "--app", "--columns=application"])
         .output()
     {
         Ok(output) if output.status.success() => output,
-        _ => return Vec::new(),
+        _ => return std::collections::HashSet::new(),
     };
     String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -234,18 +275,14 @@ fn snap_apps() -> Vec<StoreApp> {
     let text = String::from_utf8_lossy(&output.stdout);
     let mut apps = Vec::new();
     for line in text.lines().skip(1) {
-        // "name  version  publisher  notes  summary"
-        let columns: Vec<&str> = line.splitn(5, ' ').filter(|part| !part.is_empty()).collect();
-        if columns.len() < 2 {
+        let Some((name, summary)) = parse_snap_line(line) else {
             continue;
-        }
-        let name = columns[0].to_string();
-        let summary = columns.last().copied().unwrap_or("").trim().to_string();
-        if name.is_empty() || name.starts_with('-') {
+        };
+        if name.is_empty() || !valid_package_id(&name) {
             continue;
         }
         apps.push(StoreApp {
-            installed: installed.iter().any(|app| app == &name),
+            installed: installed.contains(&name),
             category: category_for(&name, &name, &summary).to_string(),
             description: summary.clone(),
             icon: None,
@@ -258,10 +295,52 @@ fn snap_apps() -> Vec<StoreApp> {
     apps
 }
 
-fn installed_snaps() -> Vec<String> {
+/// Parse one `snap find` line: `name  version  publisher  notes  summary`.
+/// Columns are separated by runs of 2+ spaces while the summary itself
+/// contains single spaces, so split on wide gaps only.
+fn parse_snap_line(line: &str) -> Option<(String, String)> {
+    let mut columns: Vec<&str> = Vec::new();
+    let mut start: Option<usize> = None;
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b' ' || bytes[i] == b'\t' {
+            let mut j = i;
+            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            if j - i >= 2 {
+                if let Some(begin) = start.take() {
+                    columns.push(line[begin..i].trim());
+                }
+            }
+            i = j;
+        } else {
+            if start.is_none() {
+                start = Some(i);
+            }
+            i += 1;
+        }
+    }
+    if let Some(begin) = start {
+        columns.push(line[begin..].trim());
+    }
+    if columns.len() < 2 {
+        return None;
+    }
+    let name = columns[0].to_string();
+    let summary = if columns.len() >= 5 {
+        columns[4..].join(" ")
+    } else {
+        columns[columns.len() - 1].to_string()
+    };
+    Some((name, summary))
+}
+
+fn installed_snaps() -> std::collections::HashSet<String> {
     let output = match std::process::Command::new("snap").arg("list").output() {
         Ok(output) if output.status.success() => output,
-        _ => return Vec::new(),
+        _ => return std::collections::HashSet::new(),
     };
     String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -293,15 +372,46 @@ fn category_for(id: &str, name: &str, summary: &str) -> &'static str {
     let table: [(&str, &[&str]); 8] = [
         (
             "Internet",
-            &["browser", "firefox", "chrom", "mail", "chat", "torrent", "web", "signal", "telegram"],
+            &[
+                "browser", "firefox", "chrom", "mail", "chat", "torrent", "web", "signal",
+                "telegram",
+            ],
         ),
-        ("Sound & Video", &["video", "audio", "music", "player", "vlc", "spotify", "podcast", "camera"]),
-        ("Office", &["office", "writer", "calc", "pdf", "note", "document", "calendar"]),
-        ("Graphics", &["photo", "image", "draw", "paint", "gimp", "inkscape", "blender", "grap"]),
-        ("Development", &["code", "editor", "git", "ide", "develop", "terminal", "python"]),
+        (
+            "Sound & Video",
+            &[
+                "video", "audio", "music", "player", "vlc", "spotify", "podcast", "camera",
+            ],
+        ),
+        (
+            "Office",
+            &[
+                "office", "writer", "calc", "pdf", "note", "document", "calendar",
+            ],
+        ),
+        (
+            "Graphics",
+            &[
+                "photo", "image", "draw", "paint", "gimp", "inkscape", "blender", "grap",
+            ],
+        ),
+        (
+            "Development",
+            &[
+                "code", "editor", "git", "ide", "develop", "terminal", "python",
+            ],
+        ),
         ("Games", &["game", "steam", "lutris", "mangohud", "retro"]),
-        ("Utilities", &["tool", "archiv", "compress", "calc", "clock", "font", "clip"]),
-        ("System", &["system", "settings", "monitor", "disk", "backup", "driver"]),
+        (
+            "Utilities",
+            &[
+                "tool", "archiv", "compress", "calc", "clock", "font", "clip",
+            ],
+        ),
+        (
+            "System",
+            &["system", "settings", "monitor", "disk", "backup", "driver"],
+        ),
     ];
     for (category, words) in table {
         if words.iter().any(|word| haystack.contains(word)) {
@@ -352,12 +462,18 @@ mod tests {
 
     #[test]
     fn flatpak_install_uses_the_id_parts() {
-        let mut package = app("flathub/org.mozilla.firefox/x86_64/stable", "Firefox", "Internet", Format::Flatpak);
+        let mut package = app(
+            "flathub/org.mozilla.firefox/x86_64/stable",
+            "Firefox",
+            "Internet",
+            Format::Flatpak,
+        );
         package.id = "flathub/org.mozilla.firefox/x86_64/stable".into();
         let (program, args) = package.install_command();
         assert_eq!(program, "flatpak");
-        assert!(args.contains(&"org.mozilla.firefox".to_string()));
-        assert!(args.contains(&"flathub".to_string()));
+        // The ref travels as one argument after `--`.
+        assert!(args.contains(&"flathub/org.mozilla.firefox/x86_64/stable".to_string()));
+        assert!(args.contains(&"--".to_string()));
     }
 
     #[test]
@@ -367,7 +483,13 @@ mod tests {
             app("b", "Gimp", "Graphics", Format::Flatpak),
             app("c", "Gimp", "Graphics", Format::Snap),
         ];
-        let all = filter(&apps, "Graphics", "gimp", &[Format::Flatpak, Format::Snap], false);
+        let all = filter(
+            &apps,
+            "Graphics",
+            "gimp",
+            &[Format::Flatpak, Format::Snap],
+            false,
+        );
         assert_eq!(all.len(), 2);
         let flatpak_only = filter(&apps, "Graphics", "", &[Format::Flatpak], false);
         assert_eq!(flatpak_only.len(), 1);
@@ -377,8 +499,51 @@ mod tests {
 
     #[test]
     fn categories_are_guessed_from_the_text() {
-        assert_eq!(category_for("org.mozilla.firefox", "Firefox", "web browser"), "Internet");
-        assert_eq!(category_for("org.gimp.GIMP", "GIMP", "image editor"), "Graphics");
+        assert_eq!(
+            category_for("org.mozilla.firefox", "Firefox", "web browser"),
+            "Internet"
+        );
+        assert_eq!(
+            category_for("org.gimp.GIMP", "GIMP", "image editor"),
+            "Graphics"
+        );
         assert_eq!(category_for("steam", "Steam", "game store"), "Games");
+    }
+
+    #[test]
+    fn package_ids_cannot_inject_options() {
+        for bad in [
+            "--classic",
+            "-y",
+            "foo;rm",
+            "foo bar",
+            "",
+            ".hidden",
+            "a//b",
+            "$(x)",
+        ] {
+            assert!(!valid_package_id(bad), "{bad}");
+        }
+        for good in [
+            "org.mozilla.firefox",
+            "firefox",
+            "g++",
+            "libfoo:amd64",
+            "app/org.x.Y/x86_64/stable",
+        ] {
+            assert!(valid_package_id(good), "{good}");
+        }
+        let evil = app("--allow-unauthenticated", "x", "System", Format::Snap);
+        assert_eq!(evil.install_command().0, "false");
+        let native = app("x", "Foo & Bar #1", "System", Format::Native);
+        assert!(native.install_command().1[0].ends_with("q=Foo%20%26%20Bar%20%231"));
+    }
+
+    #[test]
+    fn snap_lines_parse_summary_only() {
+        let (name, summary) =
+            parse_snap_line("firefox  123.0  mozilla**  -  Fast and private browser").unwrap();
+        assert_eq!(name, "firefox");
+        assert_eq!(summary, "Fast and private browser");
     }
 }

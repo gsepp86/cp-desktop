@@ -203,8 +203,12 @@ impl Canvas {
             return Ok(());
         }
         self.pixmap = Pixmap::new(w, h).ok_or_else(|| format!("cannot allocate {w}x{h} surface"))?;
+        if scale != self.scale {
+            // Glyph bitmaps are rasterised at the old scale; a pure size
+            // change keeps them valid.
+            self.glyphs.clear();
+        }
         self.scale = scale;
-        self.glyphs.clear();
         Ok(())
     }
 
@@ -325,22 +329,9 @@ impl Canvas {
     /// Composite the frame over an opaque background, dropping the alpha
     /// channel. Used on platforms without per-surface transparency (X11).
     pub fn flatten(&mut self, background: Rgba) {
-        let data = self.pixmap.data_mut();
-        for pixel in data.chunks_exact_mut(4) {
-            let alpha = pixel[3];
-            if alpha == 255 {
-                continue;
-            }
-            let inv = 255 - alpha as u32;
-            let mix = |over: u8, under: u32| -> u8 {
-                let value = over as u32 * 255 + under * inv;
-                (value / 255).min(255) as u8
-            };
-            let (r, g, b) = (pixel[0], pixel[1], pixel[2]);
-            pixel[0] = mix(r, background.r as u32 * alpha as u32 / 255);
-            pixel[1] = mix(g, background.g as u32 * alpha as u32 / 255);
-            pixel[2] = mix(b, background.b as u32 * alpha as u32 / 255);
-            pixel[3] = 255;
+        for pixel in self.pixmap.data_mut().chunks_exact_mut(4) {
+            let flattened = flatten_pixel([pixel[0], pixel[1], pixel[2], pixel[3]], background);
+            pixel.copy_from_slice(&flattened);
         }
     }
 
@@ -385,7 +376,36 @@ impl Canvas {
     }
 
     pub fn load_png(path: &std::path::Path) -> Option<Pixmap> {
+        /// Icons are small; anything bigger is not an icon worth decoding.
+        const MAX_PNG_BYTES: u64 = 32 * 1024 * 1024;
+        const MAX_PNG_SIDE: u32 = 4096;
+        const MAX_PNG_PIXELS: u64 = 64 * 1024 * 1024;
+        if std::fs::metadata(path).ok()?.len() > MAX_PNG_BYTES {
+            return None;
+        }
         let bytes = std::fs::read(path).ok()?;
+        if bytes.len() as u64 > MAX_PNG_BYTES {
+            return None;
+        }
+        // Read the dimensions from the IHDR chunk (width/height are the
+        // big-endian u32s at bytes 16..24) and reject absurd sizes before
+        // handing anything to the decoder.
+        if bytes.len() < 24
+            || bytes[0..8] != [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+            || &bytes[12..16] != b"IHDR"
+        {
+            return None;
+        }
+        let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+        let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+        if width == 0
+            || height == 0
+            || width > MAX_PNG_SIDE
+            || height > MAX_PNG_SIDE
+            || width as u64 * height as u64 > MAX_PNG_PIXELS
+        {
+            return None;
+        }
         Pixmap::decode_png(&bytes).ok()
     }
 
@@ -598,6 +618,9 @@ impl Canvas {
         if self.glyphs.contains_key(&key) {
             return;
         }
+        if self.glyphs.len() > 4096 {
+            self.glyphs.clear();
+        }
         let px = self.px(px_size);
         let (metrics, bitmap) = self.font.rasterize(c, px);
         self.glyphs.insert(
@@ -706,6 +729,24 @@ impl Canvas {
     }
 }
 
+/// Composite one premultiplied RGBA pixel over an opaque background.
+/// The stored channels are already scaled by alpha, so each result channel
+/// is the premultiplied value plus the background's share of the remaining
+/// transparency; the result is fully opaque.
+fn flatten_pixel(pixel: [u8; 4], background: Rgba) -> [u8; 4] {
+    let alpha = pixel[3] as u32;
+    let inv = 255 - alpha;
+    let channel = |premultiplied: u8, under: u8| -> u8 {
+        (premultiplied as u32 + under as u32 * inv / 255).min(255) as u8
+    };
+    [
+        channel(pixel[0], background.r),
+        channel(pixel[1], background.g),
+        channel(pixel[2], background.b),
+        255,
+    ]
+}
+
 fn rounded_path(rect: SkRect, radius: f32) -> Path {
     let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
     let mut builder = PathBuilder::new();
@@ -766,6 +807,24 @@ mod tests {
         assert_eq!(left.w, 30.0);
         assert_eq!(right.x, 50.0);
         assert_eq!(right.w, 60.0);
+    }
+
+    #[test]
+    fn flatten_composites_premultiplied_pixels() {
+        // Half-transparent pixel over white: the background contributes
+        // 255 * (255 - 128) / 255 = 127 to every channel, on top of the
+        // already-premultiplied values.
+        let white = Rgba::rgba(255, 255, 255, 255);
+        assert_eq!(
+            flatten_pixel([64, 32, 0, 128], white),
+            [64 + 127, 32 + 127, 127, 255]
+        );
+        // Fully transparent becomes the background; opaque is unchanged.
+        assert_eq!(flatten_pixel([0, 0, 0, 0], white), [255, 255, 255, 255]);
+        assert_eq!(
+            flatten_pixel([10, 20, 30, 255], white),
+            [10, 20, 30, 255]
+        );
     }
 
     #[test]

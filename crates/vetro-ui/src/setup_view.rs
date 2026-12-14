@@ -13,6 +13,11 @@ use vetro_core::setup_catalog::{Selection, Slot};
 pub const WIDTH: f32 = 760.0;
 pub const HEIGHT: f32 = 620.0;
 
+/// Window size clamped to the available screen area.
+pub fn size_clamped(max_w: f32, max_h: f32) -> (f32, f32) {
+    (WIDTH.min(max_w.max(0.0)), HEIGHT.min(max_h.max(0.0)))
+}
+
 pub struct SetupState {
     pub slots: Vec<Slot>,
     pub selection: Selection,
@@ -60,6 +65,7 @@ pub fn draw(ui: &mut Ui, state: &mut SetupState) -> Option<SetupAction> {
     let theme = ui.theme.clone();
     let bounds = ui.canvas.bounds();
     ui.canvas.clear(theme.flyout_bg());
+    ui.block(bounds);
     let mut action = None;
 
     let title = if state.italian {
@@ -101,18 +107,23 @@ pub fn draw(ui: &mut Ui, state: &mut SetupState) -> Option<SetupAction> {
         state.scroll = max_scroll;
     }
 
-    for (offset, index) in (0..state.slots.len())
-        .skip(state.scroll as usize)
-        .take(visible as usize)
-        .enumerate()
-    {
+    // The editing row expands to hold its field, pushing later rows down
+    // instead of the field being covered by the next row. The field itself
+    // is drawn after the loop, on top of everything.
+    let mut edit_field: Option<(usize, Rect)> = None;
+    let mut row_y = list.y;
+    for index in (0..state.slots.len()).skip(state.scroll as usize) {
+        let editing = state.editing == Some(index);
+        let row_h = if editing { ROW + 30.0 } else { ROW };
+        if row_y + ROW - 6.0 > list.bottom() && !editing {
+            break;
+        }
+        if row_y >= list.bottom() {
+            break;
+        }
         let slot = &state.slots[index];
-        let rect = Rect::new(
-            list.x,
-            list.y + offset as f32 * ROW,
-            list.w,
-            ROW - 6.0,
-        );
+        let rect = Rect::new(list.x, row_y, list.w, row_h - 6.0);
+        row_y += row_h;
         let included = state.selection.is_included(slot);
         ui.canvas
             .fill_round(rect, theme.radius, theme.surface_alt.fade(if included { 0.7 } else { 0.25 }));
@@ -156,15 +167,17 @@ pub fn draw(ui: &mut Ui, state: &mut SetupState) -> Option<SetupAction> {
             let shown = ui.canvas.ellipsize(&label, 11.0, chip.w - 12.0);
             ui.canvas
                 .text_in(chip.inset_xy(8.0, 0.0), &shown, 11.0, theme.text);
-            let note = ui
-                .canvas
-                .ellipsize(&candidate.note, 9.5, rect.w - 260.0);
-            ui.canvas.text_in(
-                Rect::new(rect.x + 34.0, rect.y + 62.0, rect.w - 240.0, 12.0),
-                &note,
-                9.5,
-                theme.text_disabled,
-            );
+            if !editing {
+                let note = ui
+                    .canvas
+                    .ellipsize(&candidate.note, 9.5, rect.w - 260.0);
+                ui.canvas.text_in(
+                    Rect::new(rect.x + 34.0, rect.y + 62.0, rect.w - 240.0, 12.0),
+                    &note,
+                    9.5,
+                    theme.text_disabled,
+                );
+            }
         }
         let cycle = Rect::new(rect.right() - 208.0, rect.center_y() - 13.0, 108.0, 26.0);
         let cycle_id = 0x5365_2000 + index as u64;
@@ -197,15 +210,14 @@ pub fn draw(ui: &mut Ui, state: &mut SetupState) -> Option<SetupAction> {
             state.draft.clear();
         }
 
-        if state.editing == Some(index) {
-            let field = Rect::new(rect.x + 34.0, rect.bottom() - 4.0, rect.w - 60.0, 24.0);
-            widgets::search_box(
-                ui,
-                0x5365_4000 + index as u64,
-                field,
-                &state.draft,
-                "flathub:org.example.App",
-            );
+        if editing {
+            // Inside the expanded row; clamped into the list if this is the
+            // last row and the expansion runs past the bottom.
+            let field_y = (rect.bottom() - 30.0).min(list.bottom() - 26.0);
+            edit_field = Some((
+                index,
+                Rect::new(rect.x + 34.0, field_y, rect.w - 60.0, 24.0),
+            ));
         }
 
         // Per-row state: installing or done.
@@ -224,6 +236,16 @@ pub fn draw(ui: &mut Ui, state: &mut SetupState) -> Option<SetupAction> {
                 theme.success,
             );
         }
+    }
+
+    if let Some((index, field)) = edit_field {
+        widgets::search_box(
+            ui,
+            0x5365_4000 + index as u64,
+            field,
+            &state.draft,
+            "flathub:org.example.App",
+        );
     }
 
     widgets::scrollbar(ui, list, state.scroll, visible, state.slots.len() as u32);
@@ -307,8 +329,10 @@ pub fn handle_key(state: &mut SetupState, key: vetro_core::KeyPress) -> Option<S
         _ => {
             if state.editing.is_some() {
                 if let Some(c) = key.text {
-                    if !key.ctrl && !key.alt {
-                        state.draft.push(c);
+                    if !key.ctrl && !key.alt && !c.is_control() {
+                        if state.draft.chars().count() < 256 {
+                            state.draft.push(c);
+                        }
                     }
                 }
             }

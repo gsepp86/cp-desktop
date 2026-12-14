@@ -40,6 +40,9 @@ pub struct Ui {
     pub drag: Option<HitId>,
     pub dt: f32,
     anim: HashMap<HitId, f32>,
+    /// Next id for [`Ui::block`], counting down from the top of the id
+    /// space so blocking regions never collide with real controls.
+    next_block_id: HitId,
 }
 
 impl Ui {
@@ -58,6 +61,7 @@ impl Ui {
             drag: None,
             dt: 0.0,
             anim: HashMap::new(),
+            next_block_id: HitId::MAX,
         }
     }
 
@@ -117,6 +121,28 @@ impl Ui {
             rect,
             cursor: Cursor::Pointer,
             draggable: true,
+        });
+    }
+
+    /// Register a blocking hit region, e.g. a modal flyout's background.
+    /// Controls registered after it still win where they overlap, but
+    /// clicks elsewhere on `rect` land here instead of falling through to
+    /// whatever was registered before it. Each call gets a unique reserved
+    /// id, so `pointer_down` on it returns (and focuses) that id, which no
+    /// control will ever claim as a click.
+    pub fn block(&mut self, rect: Rect) {
+        let id = self.next_block_id;
+        // Stay in the reserved range at the very top of the id space.
+        self.next_block_id = if id <= HitId::MAX - 1_000_000 {
+            HitId::MAX
+        } else {
+            id - 1
+        };
+        self.hits.push(Hit {
+            id,
+            rect,
+            cursor: Cursor::Default,
+            draggable: false,
         });
     }
 
@@ -316,17 +342,46 @@ pub fn search_box(ui: &mut Ui, id: HitId, rect: Rect, query: &str, placeholder: 
     if let Some(box_) = icon_box.square_centered(15.0) {
         icons::draw(&mut ui.canvas, Icon::Search, box_, theme.text_secondary);
     }
-    let text_rect = Rect::new(rect.x + 34.0, rect.y, rect.w - 44.0, rect.h);
-    if query.is_empty() {
-        ui.canvas
-            .text_in(text_rect, placeholder, 13.0, theme.text_disabled);
+    let text_rect = Rect::new(rect.x + 34.0, rect.y, (rect.w - 44.0).max(0.0), rect.h);
+    // A long query shows its tail (where the caret is), dropping leading
+    // characters behind an ellipsis until the rest fits.
+    let shown = if query.is_empty() {
+        String::new()
+    } else if ui.canvas.text_width(query, 13.0) <= text_rect.w {
+        query.to_string()
     } else {
-        let shown = ui.canvas.ellipsize(query, 13.0, text_rect.w);
+        let boundaries: Vec<usize> = query.char_indices().map(|(at, _)| at).collect();
+        // Smallest drop count whose remaining tail, ellipsis included, fits.
+        let (mut lo, mut hi) = (1usize, boundaries.len());
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let tail = &query[boundaries[mid]..];
+            if ui.canvas.text_width("…", 13.0) + ui.canvas.text_width(tail, 13.0)
+                <= text_rect.w
+            {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        if lo >= boundaries.len() {
+            "…".to_string()
+        } else {
+            format!("…{}", &query[boundaries[lo]..])
+        }
+    };
+    if query.is_empty() {
+        let shown = ui.canvas.ellipsize(placeholder, 13.0, text_rect.w);
+        ui.canvas
+            .text_in(text_rect, &shown, 13.0, theme.text_disabled);
+    } else {
         ui.canvas.text_in(text_rect, &shown, 13.0, theme.text);
     }
     if focused {
-        let width = ui.canvas.text_width(query, 13.0);
-        let caret_x = (text_rect.x + width + 1.0).min(text_rect.right() - 1.0);
+        let width = ui.canvas.text_width(&shown, 13.0);
+        let caret_x = (text_rect.x + width + 1.0)
+            .min(text_rect.right() - 1.0)
+            .max(text_rect.x);
         ui.canvas.line(
             caret_x,
             text_rect.center_y() - 8.0,
@@ -355,6 +410,33 @@ pub fn list_row(
     secondary: Option<&str>,
     selected: bool,
 ) -> bool {
+    list_row_inner(ui, id, rect, icon, false, label, secondary, selected)
+}
+
+/// Like [`list_row`] with no glyph icon, but reserving the space a 24px
+/// app icon drawn by the caller at `rect.x + 10` needs, so the label
+/// starts clear of it instead of underneath it.
+pub fn list_row_with_icon_space(
+    ui: &mut Ui,
+    id: HitId,
+    rect: Rect,
+    label: &str,
+    secondary: Option<&str>,
+    selected: bool,
+) -> bool {
+    list_row_inner(ui, id, rect, None, true, label, secondary, selected)
+}
+
+fn list_row_inner(
+    ui: &mut Ui,
+    id: HitId,
+    rect: Rect,
+    icon: Option<Icon>,
+    reserve_icon_space: bool,
+    label: &str,
+    secondary: Option<&str>,
+    selected: bool,
+) -> bool {
     let theme = ui.theme.clone();
     let t = ui.t(id);
     if selected || t > 0.01 {
@@ -365,7 +447,11 @@ pub fn list_row(
         };
         ui.canvas.fill_round(rect, theme.radius, background);
     }
-    let mut text_x = rect.x + 12.0;
+    let mut text_x = if reserve_icon_space {
+        rect.x + 42.0
+    } else {
+        rect.x + 12.0
+    };
     if let Some(icon) = icon {
         let icon_box = Rect::new(rect.x + 10.0, rect.y, 20.0, rect.h);
         if let Some(box_) = icon_box.square_centered(16.0) {
@@ -446,6 +532,13 @@ impl AppIcons {
         }
     }
 
+    /// Drop every cached icon, including negative results, so the next
+    /// lookup re-resolves from disk (e.g. after the app catalog changed
+    /// and an icon that was missing may now exist).
+    pub fn invalidate(&mut self) {
+        self.cache.clear();
+    }
+
     pub fn get(&mut self, icon: Option<&str>) -> Option<Arc<tiny_skia::Pixmap>> {
         let name = icon?;
         if let Some(cached) = self.cache.get(name) {
@@ -454,6 +547,9 @@ impl AppIcons {
         let pixmap = vetro_core::apps::resolve_icon(name)
             .and_then(|path| Canvas::load_png(&path))
             .map(Arc::new);
+        if self.cache.len() >= 512 {
+            self.cache.clear();
+        }
         self.cache.insert(name.to_string(), pixmap.clone());
         pixmap
     }

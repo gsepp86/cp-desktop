@@ -83,6 +83,16 @@ pub struct Shell {
     wallpaper_file: Option<std::path::PathBuf>,
     running: bool,
     task_view_open: bool,
+    /// Spawned helpers (settings windows, notify-send, feh, ...) reaped on
+    /// every tick so they never pile up as zombies.
+    children: Vec<Child>,
+    /// The running swaybg, killed before a new wallpaper replaces it.
+    swaybg_child: Option<Child>,
+    /// Assistant model call running on a worker thread.
+    assistant_rx: Option<std::sync::mpsc::Receiver<Result<assistant::Reply, String>>>,
+    /// Something changed since the last frame; idle loops skip rendering.
+    dirty: bool,
+    last_input: Instant,
 }
 
 impl Shell {
@@ -151,6 +161,11 @@ impl Shell {
             saver_child: None,
             running: true,
             task_view_open: false,
+            children: Vec::new(),
+            swaybg_child: None,
+            assistant_rx: None,
+            dirty: true,
+            last_input: Instant::now(),
         };
 
         shell.ipc = match IpcServer::bind() {
@@ -171,6 +186,35 @@ impl Shell {
         Ok(shell)
     }
 
+    /// Panel height from config, clamped so a hand-edited config.toml cannot
+    /// ask for a negative or screen-filling bar.
+    fn panel_height(&self) -> f32 {
+        let height = self.config.panel.height;
+        if height.is_finite() {
+            height.clamp(36.0, 96.0)
+        } else {
+            48.0
+        }
+    }
+
+    fn panel_anchor(&self) -> platform::Anchor {
+        match self.config.panel.position {
+            PanelPosition::Bottom => platform::Anchor::Bottom,
+            PanelPosition::Top => platform::Anchor::Top,
+        }
+    }
+
+    /// Flyout spec attached to the panel edge (top panel -> flyouts hang
+    /// below it), with the absolute left margin Wayland needs for offsets.
+    fn flyout_spec(&self, width: f32, height: f32, margin: f32, offset: f32) -> SurfaceSpec {
+        let width = width.clamp(1.0, self.screen.0.max(1.0));
+        let height = height.clamp(1.0, self.screen.1.max(1.0));
+        let mut spec = SurfaceSpec::flyout_at(width, height, margin, offset, self.panel_anchor());
+        spec.margin_left = (self.screen.0 / 2.0 + offset - width / 2.0)
+            .clamp(0.0, (self.screen.0 - width).max(0.0));
+        spec
+    }
+
     fn create_panel(&mut self) -> Result<(), String> {
         let width = if self.platform.name() == "wayland" {
             0.0
@@ -178,20 +222,16 @@ impl Shell {
             self.screen.0
         };
         let exclusive = if self.config.panel.reserve_space {
-            self.config.panel.height
+            self.panel_height()
         } else {
             0.0
         };
-        let anchor = match self.config.panel.position {
-            PanelPosition::Bottom => platform::Anchor::Bottom,
-            PanelPosition::Top => platform::Anchor::Top,
-        };
-        let spec = SurfaceSpec::panel(width, self.config.panel.height, anchor, exclusive);
+        let spec = SurfaceSpec::panel(width, self.panel_height(), self.panel_anchor(), exclusive);
         let drawn_width = if width > 0.0 { width } else { self.screen.0 };
         let id = self.platform.create_surface(spec)?;
         let canvas = Canvas::try_new(
             drawn_width,
-            self.config.panel.height,
+            self.panel_height(),
             self.scale,
             &self.config.theme.font,
         )?;
@@ -216,7 +256,13 @@ impl Shell {
         let width = spec.width.max(1.0);
         let height = spec.height.max(1.0);
         let id = self.platform.create_surface(spec)?;
-        let canvas = Canvas::try_new(width, height, self.scale, &self.config.theme.font)?;
+        let canvas = match Canvas::try_new(width, height, self.scale, &self.config.theme.font) {
+            Ok(canvas) => canvas,
+            Err(err) => {
+                self.platform.destroy_surface(id);
+                return Err(err);
+            }
+        };
         self.entries.push(Entry {
             id,
             kind: SurfaceKind::Flyout,
@@ -238,14 +284,6 @@ impl Shell {
         }
     }
 
-    fn is_open(&self, which: SurfaceSlot) -> bool {
-        match which {
-            SurfaceSlot::Start => self.start_id.is_some(),
-            SurfaceSlot::Calendar => self.calendar_id.is_some(),
-            SurfaceSlot::Preview => self.preview_id.is_some(),
-            SurfaceSlot::Assistant => self.assistant_id.is_some(),
-        }
-    }
 
     fn open_start(&mut self) -> Result<(), String> {
         if self.start_id.is_some() {
@@ -253,24 +291,23 @@ impl Shell {
         }
         let layout = panel::layout(
             self.screen.0,
-            self.config.panel.height,
+            self.panel_height(),
             &self.panel_state,
             &self.config,
         );
         let offset = layout.start.center_x() - self.screen.0 / 2.0;
-        let (width, height) = startmenu::size(self.config.panel.start_menu);
+        let (width, height) = startmenu::size_clamped(
+            self.config.panel.start_menu,
+            self.screen.0,
+            (self.screen.1 - self.panel_height()).max(1.0),
+        );
         // The macOS theme floats the menu above the bar; every other style
         // starts exactly where the bar ends, with no overlap.
         let gap = match self.config.theme.style {
             ThemeStyle::MacOs => 10.0,
             ThemeStyle::Windows11 => 0.0,
         };
-        let spec = SurfaceSpec::flyout(
-            width,
-            height,
-            self.config.panel.height + gap,
-            offset,
-        );
+        let spec = self.flyout_spec(width, height, self.panel_height() + gap, offset);
         self.start.detached = gap > 0.0;
         let id = self.make_flyout(spec)?;
         self.start_id = Some(id);
@@ -309,9 +346,9 @@ impl Shell {
         }
         self.close(SurfaceSlot::Start);
         let width = 420.0;
-        let height = (self.screen.1 - self.config.panel.height).min(660.0);
+        let height = (self.screen.1 - self.panel_height()).clamp(1.0, 660.0);
         // Attached to the bar, like the start menu.
-        let spec = SurfaceSpec::flyout(width, height, self.config.panel.height, 0.0);
+        let spec = self.flyout_spec(width, height, self.panel_height(), 0.0);
         let id = self.make_flyout(spec)?;
         self.calendar_id = Some(id);
         Ok(())
@@ -326,39 +363,104 @@ impl Shell {
         }
     }
 
-    fn spawn_sidecar(&self, program: &str, args: &[&str]) -> Option<Child> {
+    fn spawn_sidecar(&mut self, program: &str, args: &[&str]) {
         match Command::new(program).args(args).spawn() {
-            Ok(child) => Some(child),
-            Err(err) => {
-                eprintln!("vetro: cannot start {program}: {err}");
-                None
+            Ok(child) => self.children.push(child),
+            Err(err) => eprintln!("vetro: cannot start {program}: {err}"),
+        }
+    }
+
+    fn spawn_tracked(&mut self, mut command: Command) {
+        match command.spawn() {
+            Ok(child) => self.children.push(child),
+            Err(err) => eprintln!("vetro: cannot spawn helper: {err}"),
+        }
+    }
+
+    /// Reap every finished helper so the long-lived panel leaves no zombies.
+    fn reap_children(&mut self) {
+        self.children
+            .retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+        if let Some(child) = self.swaybg_child.as_mut() {
+            if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+                self.swaybg_child = None;
+            }
+        }
+        if let Some(child) = self.saver_child.as_mut() {
+            if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+                self.saver_child = None;
             }
         }
     }
 
     fn run_screensaver(&mut self, mode: &str) {
+        // Reap first: on Wayland idle() is None, so a finished saver used to
+        // block every later manual screensaver forever.
+        self.reap_children();
         if self.saver_child.is_some() {
             return;
         }
-        self.saver_child = self.spawn_sidecar("cpdesktop-screensaver", &["--once", mode]);
+        match Command::new("cpdesktop-screensaver")
+            .args(["--once", mode])
+            .spawn()
+        {
+            Ok(child) => self.saver_child = Some(child),
+            Err(err) => eprintln!("vetro: cannot start cpdesktop-screensaver: {err}"),
+        }
     }
 
-    fn notify(&self, summary: &str, body: &str) {
-        let _ = Command::new("notify-send")
-            .args(["-a", "Vetro", "-i", "appointment-soon", summary, body])
-            .spawn();
+    fn notify(&mut self, summary: &str, body: &str) {
+        let mut command = Command::new("notify-send");
+        command.args(["-a", "Vetro", "-i", "appointment-soon", summary, body]);
+        self.spawn_tracked(command);
+    }
+
+    /// Collect the assistant model reply from its worker thread.
+    fn poll_assistant(&mut self) {
+        let Some(rx) = self.assistant_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(reply)) => {
+                self.assistant_rx = None;
+                if self.config.assistant.speak {
+                    assistant::speak(&reply.text);
+                }
+                self.assistant.show_reply(&reply);
+                self.dirty = true;
+            }
+            Ok(Err(err)) => {
+                self.assistant_rx = None;
+                self.assistant.show_error(err);
+                self.dirty = true;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.assistant_rx = None;
+                self.assistant.thinking = false;
+                self.dirty = true;
+            }
+        }
     }
 
     /// One second tick: clock, tasks, idle, alarms, file watching.
     fn update(&mut self) {
+        self.reap_children();
+        self.poll_assistant();
         let now = Local::now();
         let second = now.timestamp() as u64;
         if second != self.last_second {
             self.last_second = second;
             self.update_clock(now.naive_local());
             self.fire_alarms(now.naive_local());
+            if let Some(size) = self.platform.screen_size() {
+                if (size.0 - self.screen.0).abs() > 1.0 || (size.1 - self.screen.1).abs() > 1.0 {
+                    self.screen = size;
+                }
+            }
+            self.dirty = true;
         }
-        if self.last_task_refresh.elapsed() > Duration::from_millis(500) {
+        if self.last_task_refresh.elapsed() > Duration::from_millis(1000) {
             self.last_task_refresh = Instant::now();
             self.refresh_tasks();
         }
@@ -379,14 +481,12 @@ impl Shell {
                 }
                 PowerAction::Undim | PowerAction::ScreenOn | PowerAction::None => {}
             }
-            if let Some(child) = self.saver_child.as_mut() {
-                let finished = matches!(child.try_wait(), Ok(Some(_)) | Err(_));
-                let idle_low = idle.as_secs() < 2;
-                if finished || idle_low {
+            if idle.as_secs() < 2 {
+                if let Some(child) = self.saver_child.as_mut() {
                     let _ = child.kill();
                     let _ = child.wait();
-                    self.saver_child = None;
                 }
+                self.saver_child = None;
             }
         }
         self.reload_if_changed();
@@ -403,7 +503,7 @@ impl Shell {
         if !settings.enabled || settings.every_min == 0 {
             return;
         }
-        let interval = Duration::from_secs(settings.every_min * 60);
+        let interval = Duration::from_secs(settings.every_min.saturating_mul(60));
         if self.wallpaper_file.is_some() && self.wallpaper_last.elapsed() < interval {
             return;
         }
@@ -429,7 +529,8 @@ impl Shell {
             files[(current + 1) % files.len()].clone()
         };
         self.wallpaper_file = Some(chosen.clone());
-        set_wallpaper(&chosen, &settings.mode);
+        let mode = settings.mode.clone();
+        self.set_wallpaper(&chosen, &mode);
     }
 
     /// Ask the compositor for a virtual desktop. Every compositor spells it
@@ -464,18 +565,23 @@ impl Shell {
         self.close(SurfaceSlot::Start);
         self.close(SurfaceSlot::Calendar);
         self.assistant.lang = self.lang;
+        self.assistant.max_lines = self.config.assistant.max_lines;
         self.assistant.anim = 0.0;
         let layout = panel::layout(
             self.screen.0,
-            self.config.panel.height,
+            self.panel_height(),
             &self.panel_state,
             &self.config,
         );
         let offset = layout.tray.center_x() + 12.0 - self.screen.0 / 2.0;
-        let spec = SurfaceSpec::flyout(
-            assistant_view::WIDTH,
-            assistant_view::HEIGHT,
-            self.config.panel.height,
+        let (aw, ah) = assistant_view::size_clamped(
+            self.screen.0,
+            (self.screen.1 - self.panel_height()).max(1.0),
+        );
+        let spec = self.flyout_spec(
+            aw,
+            ah,
+            self.panel_height(),
             offset,
         );
         let id = self.make_flyout(spec)?;
@@ -598,15 +704,19 @@ impl Shell {
                         .show_error(tr(self.lang, "ai.disabled").to_string());
                     return;
                 }
-                match assistant::ask(&self.config.assistant, &question) {
-                    Ok(reply) => {
-                        if self.config.assistant.speak {
-                            assistant::speak(&reply.text);
-                        }
-                        self.assistant.show_reply(&reply);
-                    }
-                    Err(err) => self.assistant.show_error(err),
+                if self.assistant_rx.is_some() {
+                    return; // one question at a time; thinking frame is shown
                 }
+                // The HTTP call runs on a worker thread so the panel, clock
+                // and alarms never freeze waiting for the model.
+                self.assistant.thinking = true;
+                self.dirty = true;
+                let cfg = self.config.assistant.clone();
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.assistant_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(assistant::ask(&cfg, &question));
+                });
             }
         }
     }
@@ -634,9 +744,8 @@ impl Shell {
         self.panel_state.active_window = self.platform.active_window();
         let mut tasks = Vec::new();
         for window in windows {
-            if window.minimized {
-                continue;
-            }
+            // Minimized windows stay listed so they can be restored.
+            let _ = window.minimized;
             let index = self.find_app(&window.app_id, &window.title);
             let icon = match index {
                 Some(index) => self
@@ -656,7 +765,14 @@ impl Shell {
                 glyph,
             });
         }
+        let changed = tasks.len() != self.panel_state.tasks.len()
+            || tasks.iter().zip(self.panel_state.tasks.iter()).any(|(a, b)| {
+                a.window != b.window || a.title != b.title
+            });
         self.panel_state.tasks = tasks;
+        if changed {
+            self.dirty = true;
+        }
     }
 
     /// Index into `self.apps` for a window, matching `StartupWMClass`, the desktop
@@ -690,9 +806,9 @@ impl Shell {
         let fired = self.scheduler.fire(now);
         for alarm in fired {
             if self.config.calendar.alarm_sound {
-                let _ = Command::new("canberra-gtk-play")
-                    .args(["-i", "alarm-clock-elapsed"])
-                    .spawn();
+                let mut command = Command::new("canberra-gtk-play");
+                command.args(["-i", "alarm-clock-elapsed"]);
+                self.spawn_tracked(command);
             }
             let body = if alarm.late_minutes > 0 {
                 format!(
@@ -735,6 +851,7 @@ impl Shell {
                 entry.ui.theme = self.theme.clone();
             }
             let _ = self.rebuild_panel();
+            self.dirty = true;
         }
         let calendar_path = CalendarStore::path();
         let mtime = file_mtime(&calendar_path);
@@ -808,7 +925,7 @@ impl Shell {
                 IpcEvent::Ok
             }
             IpcCommand::TaskView => {
-                self.task_view_open = !self.task_view_open;
+                self.task_view();
                 IpcEvent::Ok
             }
             IpcCommand::SwitchApp { forward } => {
@@ -817,7 +934,17 @@ impl Shell {
                 }
                 IpcEvent::Ok
             }
-            IpcCommand::SwitchWorkspace { .. } => IpcEvent::Ok,
+            IpcCommand::SwitchWorkspace { forward } => {
+                let count = self.config.panel.workspaces.clamp(1, 16);
+                let current = self.panel_state.active_workspace.min(count - 1);
+                let next = if forward {
+                    (current + 1) % count
+                } else {
+                    (current + count - 1) % count
+                };
+                self.switch_workspace(next);
+                IpcEvent::Ok
+            }
             IpcCommand::Lock => {
                 let _ = Command::new("loginctl").arg("lock-session").status();
                 IpcEvent::Ok
@@ -860,11 +987,13 @@ impl Shell {
                 }
                 self.theme = Theme::from_config(&self.config);
                 self.lang = self.config.lang();
+                self.power.set_settings(self.config.power.clone());
                 for entry in &mut self.entries {
                     entry.ui.theme = self.theme.clone();
                 }
                 self.rebuild_panel().ok();
                 self.config_mtime = file_mtime(&Config::path());
+                self.dirty = true;
                 IpcEvent::Ok
             }
             IpcCommand::Reload => {
@@ -872,10 +1001,13 @@ impl Shell {
                 self.config = config;
                 self.theme = Theme::from_config(&self.config);
                 self.lang = self.config.lang();
+                self.power.set_settings(self.config.power.clone());
                 for entry in &mut self.entries {
                     entry.ui.theme = self.theme.clone();
                 }
                 self.rebuild_panel().ok();
+                self.config_mtime = file_mtime(&Config::path());
+                self.dirty = true;
                 IpcEvent::Ok
             }
             IpcCommand::ReloadApps => {
@@ -908,11 +1040,29 @@ impl Shell {
         Some(windows[next].id)
     }
 
+    /// Minimal task view: open the preview cards for all windows when there
+    /// are any (clicking one focuses it), otherwise cycle to the next window.
+    fn task_view(&mut self) {
+        self.task_view_open = !self.task_view_open;
+        self.refresh_tasks();
+        if self.task_view_open && !self.panel_state.tasks.is_empty() {
+            self.hover_since = self
+                .panel_state
+                .tasks
+                .first()
+                .map(|task| (task.window, Instant::now() - Duration::from_secs(10)));
+            self.open_preview();
+        } else if let Some(window) = self.next_window(true) {
+            self.platform.focus_window(window);
+        }
+        self.dirty = true;
+    }
+
     fn run_gesture(&mut self, action: vetro_core::GestureAction) -> Result<(), String> {
         use vetro_core::GestureAction as A;
         match action {
             A::TaskView => {
-                self.task_view_open = !self.task_view_open;
+                self.task_view();
                 Ok(())
             }
             A::ShowDesktop => {
@@ -946,11 +1096,26 @@ impl Shell {
                 self.run_screensaver("clock");
                 Ok(())
             }
-            A::NextWorkspace | A::PrevWorkspace | A::Widgets | A::Nothing => Ok(()),
+            A::NextWorkspace => {
+                let count = self.config.panel.workspaces.clamp(1, 16);
+                let next = (self.panel_state.active_workspace + 1) % count;
+                self.switch_workspace(next);
+                Ok(())
+            }
+            A::PrevWorkspace => {
+                let count = self.config.panel.workspaces.clamp(1, 16);
+                let current = self.panel_state.active_workspace.min(count - 1);
+                self.switch_workspace((current + count - 1) % count);
+                Ok(())
+            }
+            A::Widgets | A::Nothing => Ok(()),
         }
     }
 
-    /// Draw every surface. Called once per loop iteration.
+    /// Draw every surface. Drawing may close its own surface (clicking an
+    /// app in Start launches it and closes the flyout), so the entry is
+    /// re-validated by id after the draw before end_frame/present: indexing
+    /// with the pre-draw position used to panic or present the wrong surface.
     fn render(&mut self) {
         let dt = 1.0 / 60.0;
         vetro_ui::icons::set_style(self.theme.icons);
@@ -966,6 +1131,9 @@ impl Shell {
                 SurfaceKind::Flyout => self.draw_flyout(index, id),
                 _ => {}
             }
+            let Some(index) = self.entries.iter().position(|entry| entry.id == id) else {
+                continue; // the draw closed this surface; nothing to present
+            };
             self.entries[index].ui.end_frame();
             if self.platform.opaque() {
                 self.entries[index]
@@ -980,6 +1148,22 @@ impl Shell {
                 eprintln!("vetro: present failed: {err}");
             }
         }
+        self.dirty = false;
+    }
+
+    fn animating(&self) -> bool {
+        (self.start_id.is_some() && self.start.anim < 1.0)
+            || (self.assistant_id.is_some() && self.assistant.anim < 1.0)
+            // Hover lift animations settle ~300 ms after the last input;
+            // a resting pointer must not keep the panel at 60 fps.
+            || (self.last_input.elapsed() < Duration::from_millis(400)
+                && self
+                    .entries
+                    .iter()
+                    .any(|entry| entry.ui.hover.is_some() || entry.ui.pressed.is_some()))
+            || (self.config.panel.thumbnails
+                && self.preview_id.is_none()
+                && self.hover_since.is_some())
     }
 
     fn draw_panel(&mut self, index: usize) {
@@ -1000,7 +1184,8 @@ impl Shell {
             panel::draw(ui, &panel_state, &self.config)
         };
         // Track how long a task has been hovered for the preview delay.
-        if let Some(hover_id) = self.entries[index].ui.hover {
+        let hover = self.entries.get(index).and_then(|entry| entry.ui.hover);
+        if let Some(hover_id) = hover {
             if hover_id >= panel::hit_id(200) && hover_id < panel::hit_id(400) {
                 let slot = (hover_id - panel::hit_id(200)) as usize;
                 if let Some(task) = panel_state.tasks.get(slot) {
@@ -1039,7 +1224,22 @@ impl Shell {
             Some(PanelAction::Assistant) => {
                 let _ = self.toggle_assistant();
             }
-            Some(PanelAction::NewInstance) | Some(PanelAction::TaskView) | Some(PanelAction::Tray) => {}
+            Some(PanelAction::NewInstance(index)) => {
+                // Index into the pinned strip: launch a fresh instance.
+                if let Some(app_index) = self.start.pinned.get(index).copied() {
+                    if let Some(app) = self.apps.get(app_index) {
+                        if let Err(err) = app.launch() {
+                            eprintln!("vetro: {err}");
+                        }
+                    }
+                }
+            }
+            Some(PanelAction::TaskView) => self.task_view(),
+            Some(PanelAction::Tray) => {
+                // Quick-settings entry point: sound page (volume/mute live
+                // there), which is what the tray icons represent.
+                self.spawn_sidecar("cpdesktop-settings", &["--page", "sound"]);
+            }
             None => {}
         }
 
@@ -1058,23 +1258,29 @@ impl Shell {
     fn open_preview(&mut self) {
         let plan = panel::plan_previews(
             self.screen.0,
-            self.config.panel.height,
+            self.panel_height(),
             &self.panel_state,
             &self.config,
         );
         let Some(plan) = plan else { return };
+        let Some(first_card) = plan.cards.first() else {
+            return;
+        };
         let offset = plan.x + plan.width / 2.0 - self.screen.0 / 2.0;
-        let spec = SurfaceSpec::flyout(
+        let mut spec = self.flyout_spec(
             plan.width,
             plan.height,
-            self.config.panel.height + 6.0,
+            self.panel_height() + 6.0,
             offset,
         );
+        spec.keyboard = false; // hovering must never steal typing
+        let thumb_w = first_card.1.w.clamp(16.0, 640.0);
+        let thumb_h = first_card.1.h.clamp(16.0, 480.0);
         match self.make_flyout(spec) {
             Ok(id) => {
                 self.preview_id = Some(id);
-                let width = (plan.cards[0].1.w * self.scale) as u32;
-                let height = (plan.cards[0].1.h * self.scale) as u32;
+                let width = (thumb_w * self.scale).clamp(16.0, 1280.0) as u32;
+                let height = (thumb_h * self.scale).clamp(16.0, 960.0) as u32;
                 let windows: Vec<u64> = self
                     .panel_state
                     .tasks
@@ -1136,7 +1342,7 @@ impl Shell {
         if self.preview_id == Some(id) {
             let Some(plan) = panel::plan_previews(
                 self.screen.0,
-                self.config.panel.height,
+                self.panel_height(),
                 &self.panel_state,
                 &self.config,
             ) else {
@@ -1170,7 +1376,14 @@ impl Shell {
                 }
                 self.close(SurfaceSlot::Start);
             }
-            StartAction::NewInstance(_) => {}
+            StartAction::NewInstance(index) => {
+                if let Some(app) = self.apps.get(index) {
+                    if let Err(err) = app.launch() {
+                        eprintln!("vetro: {err}");
+                    }
+                }
+                self.close(SurfaceSlot::Start);
+            }
             StartAction::Uninstall(indices) => {
                 for index in indices {
                     let Some(app) = self.apps.get(index) else {
@@ -1271,13 +1484,24 @@ impl Shell {
     }
 
     fn handle(&mut self, event: PlatformEvent) {
+        self.dirty = true;
+        self.last_input = Instant::now();
         match event {
             PlatformEvent::Configure { id, width, height } => {
+                let is_panel = self.panel_id == Some(id);
                 if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                    if entry.kind == SurfaceKind::Panel {
-                        self.screen.0 = width.max(1.0);
-                    }
                     let _ = entry.ui.canvas.resize(width.max(1.0), height.max(1.0), self.scale);
+                }
+                if is_panel && width > 0.0 {
+                    self.screen.0 = width;
+                    // Panel configure height is the bar height, not the
+                    // screen's; only adopt a taller height as screen height
+                    // when the backend reports the full output (X11 dock
+                    // configure is bar-sized too, so keep the known screen
+                    // height unless it was never set).
+                    if self.screen.1 <= self.panel_height() && height > self.panel_height() {
+                        self.screen.1 = height;
+                    }
                 }
             }
             PlatformEvent::Pointer { id, x, y } => {
@@ -1290,16 +1514,28 @@ impl Shell {
                     entry.ui.pointer_leave();
                 }
             }
-            PlatformEvent::Button { id, x, y, pressed, .. } => {
-                if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-                    if pressed {
-                        entry.ui.pointer_down(x, y);
-                    } else {
-                        entry.ui.pointer_up(x, y);
+            PlatformEvent::Button {
+                id,
+                x,
+                y,
+                button,
+                pressed,
+            } => {
+                // Only the left button activates; right/middle are not clicks.
+                if button == 1 {
+                    if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+                        if pressed {
+                            entry.ui.pointer_down(x, y);
+                        } else {
+                            entry.ui.pointer_up(x, y);
+                        }
                     }
                 }
             }
             PlatformEvent::Scroll { id, x, y, dy } => {
+                if dy == 0.0 {
+                    return;
+                }
                 if self.start_id == Some(id) {
                     let steps = if dy > 0.0 { -2 } else { 2 };
                     startmenu::scroll(&mut self.start, self.config.panel.start_menu, steps);
@@ -1320,6 +1556,8 @@ impl Shell {
                     self.close(SurfaceSlot::Calendar);
                 } else if self.preview_id == Some(id) {
                     self.close_preview();
+                } else if self.assistant_id == Some(id) {
+                    self.close(SurfaceSlot::Assistant);
                 } else if self.panel_id == Some(id) {
                     self.running = false;
                 }
@@ -1412,11 +1650,15 @@ impl Shell {
     pub fn run(mut self) -> Result<(), String> {
         while self.running {
             self.update();
-            self.render();
-            let timeout = if self.is_open(SurfaceSlot::Start) || self.is_open(SurfaceSlot::Calendar) {
+            if self.dirty || self.animating() {
+                self.render();
+            }
+            // Frame rate only while something moves; otherwise wake a few
+            // times a second for IPC/clock and render only when dirty.
+            let timeout = if self.animating() {
                 platform::FRAME
             } else {
-                platform::IDLE_TICK
+                Duration::from_millis(250)
             };
             match self.platform.poll(timeout) {
                 Ok(events) => {
@@ -1471,31 +1713,42 @@ fn wallpaper_files(settings: &vetro_core::config::WallpaperSettings) -> Vec<std:
     files
 }
 
-/// Ask the compositor's background tool to show the file.
-fn set_wallpaper(path: &std::path::Path, mode: &str) {
-    let fill = match mode {
-        "fit" => "fit",
-        "stretch" => "stretch",
-        "center" => "center",
-        _ => "fill",
-    };
-    let exe = "swaybg";
-    let args = ["-i", &path.to_string_lossy() as &str, "-m", fill];
-    if Command::new(exe)
-        .args(args)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .is_ok()
-    {
-        return;
+impl Shell {
+    /// Ask the compositor's background tool to show the file. The previous
+    /// swaybg is killed first (they otherwise accumulate and fight), and a
+    /// swaybg that exits immediately (X11 session) falls back to feh.
+    fn set_wallpaper(&mut self, path: &std::path::Path, mode: &str) {
+        let fill = match mode {
+            "fit" => "fit",
+            "stretch" => "stretch",
+            "center" => "center",
+            _ => "fill",
+        };
+        if let Some(child) = self.swaybg_child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        self.swaybg_child = None;
+        let spawned = Command::new("swaybg")
+            .args(["-i", &path.to_string_lossy() as &str, "-m", fill])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        if let Ok(mut child) = spawned {
+            std::thread::sleep(Duration::from_millis(60));
+            if matches!(child.try_wait(), Ok(None)) {
+                self.swaybg_child = Some(child);
+                return;
+            }
+        }
+        // X11, or a session without swaybg.
+        let mut command = Command::new("feh");
+        command
+            .args(["--bg-fill", &path.to_string_lossy() as &str])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        self.spawn_tracked(command);
     }
-    // X11, or a session without swaybg.
-    let _ = Command::new("feh")
-        .args(["--bg-fill", &path.to_string_lossy() as &str])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
 }
 
 fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {

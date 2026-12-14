@@ -30,6 +30,7 @@ pub struct FiredAlarm {
 struct Scheduled {
     when: NaiveDateTime,
     event_id: u64,
+    reminder_id: Option<u64>,
     title: String,
     sequence: u64,
 }
@@ -50,7 +51,7 @@ impl PartialOrd for Scheduled {
 
 pub struct AlarmScheduler {
     heap: BinaryHeap<Reverse<Scheduled>>,
-    snoozed: Vec<(NaiveDateTime, u64, String)>,
+    snoozed: Vec<(NaiveDateTime, u64, Option<u64>, String)>,
     sequence: u64,
 }
 
@@ -75,22 +76,34 @@ impl AlarmScheduler {
         self.heap.clear();
         let from = now - Duration::minutes(GRACE_MINUTES);
         let to = now + Duration::days(horizon_days);
-        store.ensure_index_covers(from.date(), to.date());
+        // An event starting just past the horizon can still have an alarm
+        // inside it when the lead is long: look ahead by the largest lead.
+        let max_lead = store
+            .events()
+            .iter()
+            .flat_map(|event| event.alarms.iter().map(|alarm| alarm.lead_min))
+            .chain(store.reminders().iter().map(|reminder| reminder.lead_min))
+            .max()
+            .unwrap_or(0)
+            .min(crate::model::MAX_LEAD_MIN);
+        let lookahead_to = to + Duration::minutes(max_lead as i64);
+        store.ensure_index_covers(from.date(), lookahead_to.date());
 
-        for event in store.events().to_vec() {
+        for event in store.events() {
             if event.done {
                 continue;
             }
-            for (start, _end) in event.occurrences_between(from, to) {
+            for (start, _end) in event.occurrences_between(from, lookahead_to) {
                 for alarm in &event.alarms {
                     let when = start - Duration::minutes(alarm.lead_min as i64);
-                    if when < from {
+                    if when < from || when > to {
                         continue;
                     }
                     self.sequence += 1;
                     self.heap.push(Reverse(Scheduled {
                         when,
                         event_id: event.id,
+                        reminder_id: None,
                         title: event.title.clone(),
                         sequence: self.sequence,
                     }));
@@ -109,6 +122,7 @@ impl AlarmScheduler {
                     self.heap.push(Reverse(Scheduled {
                         when,
                         event_id: reminder.id,
+                        reminder_id: Some(reminder.id),
                         title: reminder.text.clone(),
                         sequence: self.sequence,
                     }));
@@ -116,12 +130,13 @@ impl AlarmScheduler {
             }
         }
 
-        for (when, event_id, title) in &self.snoozed {
+        for (when, event_id, reminder_id, title) in &self.snoozed {
             if *when >= from && *when <= to {
                 self.sequence += 1;
                 self.heap.push(Reverse(Scheduled {
                     when: *when,
                     event_id: *event_id,
+                    reminder_id: *reminder_id,
                     title: title.clone(),
                     sequence: self.sequence,
                 }));
@@ -144,15 +159,21 @@ impl AlarmScheduler {
                 Reverse(Scheduled {
                     when: now,
                     event_id: 0,
+                    reminder_id: None,
                     title: String::new(),
                     sequence: 0,
                 })
             });
             self.snoozed
-                .retain(|(when, id, _)| !(*when == scheduled.when && *id == scheduled.event_id));
+                .retain(|(when, id, _, _)| !(*when == scheduled.when && *id == scheduled.event_id));
+            // After a long suspend, ancient alarms are dropped, not fired
+            // in a burst: only the grace window is delivered late.
+            if scheduled.when < now - Duration::minutes(GRACE_MINUTES) {
+                continue;
+            }
             fired.push(FiredAlarm {
                 event_id: scheduled.event_id,
-                reminder_id: None,
+                reminder_id: scheduled.reminder_id,
                 title: scheduled.title,
                 when: scheduled.when,
                 late_minutes: (now - scheduled.when).num_minutes().max(0),
@@ -166,11 +187,12 @@ impl AlarmScheduler {
     pub fn snooze(&mut self, alarm: &FiredAlarm, now: NaiveDateTime, minutes: i64) {
         let when = now + Duration::minutes(minutes.max(1));
         self.snoozed
-            .push((when, alarm.event_id, alarm.title.clone()));
+            .push((when, alarm.event_id, alarm.reminder_id, alarm.title.clone()));
         self.sequence += 1;
         self.heap.push(Reverse(Scheduled {
             when,
             event_id: alarm.event_id,
+            reminder_id: alarm.reminder_id,
             title: alarm.title.clone(),
             sequence: self.sequence,
         }));
@@ -199,13 +221,12 @@ mod tests {
     }
 
     fn store_with(hour: u32, minute: u32, lead: u32) -> CalendarStore {
-        let path = std::env::temp_dir().join(format!(
-            "vetro-alarm-{hour}-{minute}-{lead}.json"
-        ));
+        let path = std::env::temp_dir().join(format!("vetro-alarm-{hour}-{minute}-{lead}.json"));
         let _ = std::fs::remove_file(&path);
         let mut store = CalendarStore::open(path);
         let mut event = Event {
             id: 0,
+            uid: String::new(),
             title: "Dentista".into(),
             notes: String::new(),
             location: String::new(),
@@ -216,6 +237,7 @@ mod tests {
             color: "#4cc2ff".into(),
             priority: 0,
             recurrence: None,
+            exdates: Vec::new(),
             alarms: vec![Alarm::new(lead)],
             done: false,
             created: at(1, 8, 0),
@@ -261,5 +283,63 @@ mod tests {
         assert_eq!(fired.len(), 1);
         scheduler.snooze(&fired[0], at(8, 15, 1), 5);
         assert_eq!(scheduler.next_deadline(), Some(at(8, 15, 6)));
+    }
+
+    #[test]
+    fn ancient_alarms_are_dropped_after_long_suspend() {
+        let mut store = store_with(15, 0, 0);
+        store.ensure_index_covers(at(8, 0, 0).date(), at(9, 0, 0).date());
+        let mut scheduler = AlarmScheduler::new();
+        scheduler.rebuild(&mut store, at(8, 0, 0), 30);
+        // Machine wakes two days later: no burst of stale alarms.
+        assert!(scheduler.fire(at(10, 15, 0)).is_empty());
+    }
+
+    #[test]
+    fn long_lead_alarm_inside_horizon_is_not_missed() {
+        // Event 31 days out, alarm lead 2 days: alarm fires in 29 days,
+        // inside a 30-day horizon.
+        let path = std::env::temp_dir().join("vetro-alarm-long-lead.json");
+        let _ = std::fs::remove_file(&path);
+        let mut store = CalendarStore::open(path);
+        let mut event = Event {
+            id: 0,
+            uid: String::new(),
+            title: "Volo".into(),
+            notes: String::new(),
+            location: String::new(),
+            start: at(8, 15, 0) + Duration::days(31),
+            duration_min: 30,
+            all_day: false,
+            calendar: "Personal".into(),
+            color: "#4cc2ff".into(),
+            priority: 0,
+            recurrence: None,
+            exdates: Vec::new(),
+            alarms: vec![Alarm::new(2 * 24 * 60)],
+            done: false,
+            created: at(1, 8, 0),
+        };
+        event.id = 0;
+        store.add_event(event);
+        let mut scheduler = AlarmScheduler::new();
+        scheduler.rebuild(&mut store, at(8, 0, 0), 30);
+        assert_eq!(
+            scheduler.next_deadline(),
+            Some(at(8, 15, 0) + Duration::days(29))
+        );
+    }
+
+    #[test]
+    fn reminder_alarms_carry_reminder_id() {
+        let path = std::env::temp_dir().join("vetro-alarm-reminder.json");
+        let _ = std::fs::remove_file(&path);
+        let mut store = CalendarStore::open(path);
+        let id = store.add_reminder("Chiamare".into(), Some(at(8, 15, 0)), 10);
+        let mut scheduler = AlarmScheduler::new();
+        scheduler.rebuild(&mut store, at(8, 0, 0), 30);
+        let fired = scheduler.fire(at(8, 14, 50));
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].reminder_id, Some(id));
     }
 }

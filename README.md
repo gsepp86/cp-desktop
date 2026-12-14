@@ -23,20 +23,26 @@ risparmio energetico.
 ```bash
 tar xzf cp-desktop-*.tar.gz && cd cp-desktop-*/
 sudo ./install.sh            # binari + dipendenze
-exec-once = cpdesktop-panel  # oppure: cpdesktop-panel &
+# poi scegli la sessione CP-Desktop al login, oppure avvia il pannello:
+#   Sway:     exec cpdesktop-panel        (in ~/.config/sway/config)
+#   Hyprland: exec-once = cpdesktop-panel
+#   X11:      cpdesktop-panel &
 ```
 
 `sudo ./install.sh --with-sway` installa anche **Sway**, il compositor
-consigliato: è il più leggero fra quelli che supportano `wlr-layer-shell`
-(nessun demone grafico, nessun JavaScript, ~1 MB di RAM a riposo), e il pannello
+consigliato: è fra i più leggeri che supportano `wlr-layer-shell` (nessun
+demone grafico, nessun JavaScript; l'intera sessione Sway + pannello sta in
+qualche decina di MB di RAM, il pannello da solo ne usa pochi), e il pannello
 si aggancia alla sua barra. Con X11 basta un window manager EWMH (xfwm4,
-openbox, i3). Dettagli in [docs/INSTALL.md](docs/INSTALL.md).
+openbox, i3). `./install.sh --deps` installa solo le dipendenze di sistema;
+con `PREFIX=$HOME/.local` i binari si installano senza root. Dettagli in
+[docs/INSTALL.md](docs/INSTALL.md).
 
 ### Cosa c'è dentro
 
 | Componente | Binario | Cosa fa |
 |---|---|---|
-| Pannello | `cpdesktop-panel` | Barra centrata, icone delle app, striscia dei desktop, orologio, miniature al passaggio, pulsante assistente |
+| Pannello | `cpdesktop-panel` | Barra centrata, icone delle app, striscia dei desktop, orologio, miniature al passaggio (X11), pulsante assistente, area di sistema con flyout delle impostazioni rapide |
 | Menù Start | *(dentro il pannello)* | Tre stili: **griglia**, **minimale** e **Launchpad** (icone a pagine e cestino per disinstallare); il tema macOS li stacca dalla barra |
 | Impostazioni | `cpdesktop-settings` | 13 sezioni (con **Applicazioni** per disinstallare e **Stampanti**), italiano e inglese |
 | Assistente | *(dentro il pannello)* | Intent sul dispositivo, poi il modello scelto in base alla domanda |
@@ -100,10 +106,11 @@ entrambi: non c'è una seconda interfaccia da mantenere.
   il modello veloce).
 * **Gratis di default**: Ollama locale se risponde, altrimenti i modelli gratuiti
   di OpenRouter (`…:free`) con una chiave che incolli tu in **Impostazioni →
-  Assistente**. La chiave resta in `config.toml` e non viene mai mostrata (solo le
-  ultime 4 cifre).
-* **Massimo 3 righe** per risposta; «approfondisci», «spiegami meglio»,
-  «explain more» tolgono il limite.
+  Assistente**, dove si può modificare. La chiave resta in `config.toml` e non
+  viene mai mostrata per intero (solo le ultime 4 cifre).
+* **Righe di risposta**: 3 di default, regolabili in **Impostazioni →
+  Assistente**; «approfondisci», «spiegami meglio», «explain more» alzano il
+  limite per quella risposta.
 * **Lettura ad alta voce** opzionale con `spd-say`/`espeak-ng`.
 
 ### App Store e installer
@@ -120,8 +127,9 @@ entrambi: non c'è una seconda interfaccia da mantenere.
 
 ### Sfondi a rotazione
 
-In **Impostazioni → Sfondo**: cartella, intervallo in minuti, adattamento,
-casuale, e un pulsante che apre una galleria di sfondi gratuiti. Il desktop non
+In **Impostazioni → Sfondo**: cartella (modificabile lì, default
+`~/Pictures/Wallpapers`), intervallo in minuti, adattamento, casuale, e un
+pulsante che apre una galleria di sfondi gratuiti. Il desktop non
 può impostare lo sfondo da solo (su Wayland appartiene al compositor): il pannello
 chiede a `swaybg`, o a `feh` su X11.
 
@@ -159,10 +167,13 @@ echo '{"cmd":"gesture","fingers":3,"direction":"up"}' | socat - $SOCK
 Il progetto compila, i test passano e i binari si installano; non è un DE
 finito:
 
-* il backend **Wayland** non elenca le finestre
-  (`zwlr_foreign_toplevel_management_v1`) e non legge l'inattività
-  (`ext-idle-notify-v1`): sul pannello Wayland compaiono le app fissate;
-* le miniature su Wayland richiedono un protocollo di cattura: su X11 funzionano;
+* il backend **Wayland** può restare limitato dove il compositor non offre i
+  protocolli giusti: l'elenco finestre richiede
+  `zwlr_foreign_toplevel_management_v1` e l'inattività `ext-idle-notify-v1`;
+  dove mancano, sul pannello compaiono le app fissate e il risparmio
+  energetico non si attiva da solo;
+* le miniature delle finestre funzionano su **X11**; su Wayland richiedono un
+  protocollo di cattura che il pannello non usa ancora;
 * su X11 senza compositor la barra è opaca;
 * i gesti del touchpad arrivano via IPC;
 * gli **angoli attivi** hanno le impostazioni; l'azione richiede di leggere il
@@ -192,8 +203,9 @@ sudo ./install.sh              # binaries and dependencies
 sudo ./install.sh --with-sway  # plus Sway, the recommended compositor
 ```
 
-Then `exec-once = cpdesktop-panel` (Sway/Hyprland) or `cpdesktop-panel &` on
-X11. See [docs/INSTALL.md](docs/INSTALL.md).
+Then pick the CP-Desktop session at login, or start the panel yourself:
+`exec cpdesktop-panel` on Sway, `exec-once = cpdesktop-panel` on Hyprland,
+`cpdesktop-panel &` on X11. See [docs/INSTALL.md](docs/INSTALL.md).
 
 ### Build from source
 

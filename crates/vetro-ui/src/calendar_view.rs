@@ -10,9 +10,9 @@ use crate::icons::{self, Icon};
 use crate::widgets::{self, Cursor, Ui};
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use vetro_calendar::nlp::{parse_quick_add, QuickAdd};
-use vetro_calendar::recur::last_day_of_month;
 use vetro_calendar::store::CalendarStore;
 use vetro_core::config::Config;
+use vetro_core::i18n::Lang;
 use vetro_core::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,7 @@ pub struct CalendarState {
     pub show_week_numbers: bool,
     pub agenda_scroll: u32,
     pub status: Option<String>,
+    pub lang: Lang,
 }
 
 impl CalendarState {
@@ -50,11 +51,12 @@ impl CalendarState {
             show_week_numbers: cfg.calendar.show_week_numbers,
             agenda_scroll: 0,
             status: None,
+            lang: cfg.lang(),
         }
     }
 
     pub fn set_quick(&mut self, text: String) {
-        self.quick = text;
+        self.quick = text.chars().take(256).collect();
         let now = chrono::Local::now().naive_local();
         let parsed = parse_quick_add(&self.quick, now);
         self.quick_preview = if parsed.is_empty() { None } else { Some(parsed) };
@@ -75,21 +77,6 @@ pub enum CalendarAction {
     Close,
 }
 
-fn add_months(date: NaiveDate, delta: i32) -> NaiveDate {
-    let mut month = date.month() as i32 + delta;
-    let mut year = date.year();
-    while month < 1 {
-        month += 12;
-        year -= 1;
-    }
-    while month > 12 {
-        month -= 12;
-        year += 1;
-    }
-    let day = date.day().min(last_day_of_month(year, month as u32));
-    NaiveDate::from_ymd_opt(year, month as u32, day).unwrap_or(date)
-}
-
 /// First cell of the 6×7 grid.
 fn grid_start(month: NaiveDate, week_monday: bool) -> NaiveDate {
     let weekday = if week_monday {
@@ -100,12 +87,20 @@ fn grid_start(month: NaiveDate, week_monday: bool) -> NaiveDate {
     month - Duration::days(weekday as i64)
 }
 
-fn weekday_headers(week_monday: bool) -> [&'static str; 7] {
-    if week_monday {
-        ["M", "T", "W", "T", "F", "S", "S"]
-    } else {
-        ["S", "M", "T", "W", "T", "F", "S"]
+fn weekday_headers(week_monday: bool, lang: Lang) -> [&'static str; 7] {
+    match (week_monday, lang) {
+        (true, Lang::It) => ["L", "M", "M", "G", "V", "S", "D"],
+        (false, Lang::It) => ["D", "L", "M", "M", "G", "V", "S"],
+        (true, Lang::En) => ["M", "T", "W", "T", "F", "S", "S"],
+        (false, Lang::En) => ["S", "M", "T", "W", "T", "F", "S"],
     }
+}
+
+/// Keep the displayed month on the selected day, so arrowing across a
+/// month boundary moves the grid with the selection.
+fn sync_month(state: &mut CalendarState) {
+    state.month = NaiveDate::from_ymd_opt(state.selected.year(), state.selected.month(), 1)
+        .unwrap_or(state.selected);
 }
 
 pub fn handle_key(state: &mut CalendarState, key: vetro_core::KeyPress) -> Option<CalendarAction> {
@@ -117,21 +112,25 @@ pub fn handle_key(state: &mut CalendarState, key: vetro_core::KeyPress) -> Optio
         sym::ESCAPE => Some(CalendarAction::Close),
         sym::LEFT => {
             state.selected -= Duration::days(1);
+            sync_month(state);
             state.agenda_scroll = 0;
             Some(CalendarAction::SelectDay(state.selected))
         }
         sym::RIGHT => {
             state.selected += Duration::days(1);
+            sync_month(state);
             state.agenda_scroll = 0;
             Some(CalendarAction::SelectDay(state.selected))
         }
         sym::UP => {
             state.selected -= Duration::days(7);
+            sync_month(state);
             state.agenda_scroll = 0;
             Some(CalendarAction::SelectDay(state.selected))
         }
         sym::DOWN => {
             state.selected += Duration::days(7);
+            sync_month(state);
             state.agenda_scroll = 0;
             Some(CalendarAction::SelectDay(state.selected))
         }
@@ -164,7 +163,10 @@ pub fn draw(
     let theme = ui.theme.clone();
     let bounds = ui.canvas.bounds();
     ui.canvas.clear(theme.flyout_bg());
+    ui.block(bounds);
     let mut action = None;
+    state.lang = cfg.lang();
+    let lang = state.lang;
 
     let wide = bounds.w >= 700.0;
     let padded = if wide {
@@ -175,7 +177,11 @@ pub fn draw(
 
     // Header: month, navigation, today.
     let header = Rect::new(padded.x, padded.y, padded.w, 32.0);
-    let title = format!("{} {}", month_name(state.month.month()), state.month.year());
+    let title = format!(
+        "{} {}",
+        month_name_lang(state.month.month(), lang),
+        state.month.year()
+    );
     ui.canvas.text_in(header, &title, 15.0, theme.text);
 
     let nav = Rect::new(header.right() - 132.0, header.y, 132.0, 32.0);
@@ -184,7 +190,8 @@ pub fn draw(
         ui.canvas
             .fill_round(today_btn, theme.radius, theme.surface_hover);
     }
-    ui.canvas.text_centered(today_btn, "Today", 12.0, theme.accent);
+    ui.canvas
+        .text_centered(today_btn, tr(lang, "shell.today"), 12.0, theme.accent);
     ui.hit(0x4341_0001, today_btn, Cursor::Pointer);
     if ui.is_clicked(0x4341_0001) {
         state.selected = state.today;
@@ -207,7 +214,8 @@ pub fn draw(
         }
         ui.hit(id, rect, Cursor::Pointer);
         if ui.is_clicked(id) {
-            state.month = add_months(state.month, delta);
+            // Emit only: the shell shifts the month on Prev/NextMonth, so
+            // mutating it here as well jumped two months per click.
             action = Some(if delta < 0 {
                 CalendarAction::PrevMonth
             } else {
@@ -221,7 +229,7 @@ pub fn draw(
     let grid_width = if wide { padded.w * 0.52 } else { padded.w };
     let cell_w = grid_width / 7.0;
     let cell_h = if wide { 46.0 } else { 44.0 };
-    let headers = weekday_headers(state.week_monday);
+    let headers = weekday_headers(state.week_monday, lang);
     for (column, label) in headers.iter().enumerate() {
         let rect = Rect::new(
             padded.x + column as f32 * cell_w,
@@ -264,10 +272,12 @@ pub fn draw(
         padded.w
     };
 
+    // Reserve room for the hint line inside the bounds, under the field.
     let quick_height = 40.0;
+    let hint_height = 16.0;
     let quick = Rect::new(
         agenda_left,
-        padded.bottom() - quick_height,
+        padded.bottom() - hint_height - quick_height,
         agenda_width,
         quick_height,
     );
@@ -278,6 +288,7 @@ pub fn draw(
         state,
         store,
         Rect::new(agenda_left, agenda_top, agenda_width, quick.y - agenda_top - 8.0),
+        lang,
         &mut action,
     );
 
@@ -286,17 +297,21 @@ pub fn draw(
         0x4341_0010,
         quick,
         &state.quick,
-        "Add: domani 15:30 dentista 45m",
+        match lang {
+            Lang::It => "Aggiungi: domani 15:30 dentista 45m",
+            Lang::En => "Add: tomorrow 15:30 dentist 45m",
+        },
     );
     if let Some(preview) = &state.quick_preview {
         let text = preview.describe();
+        let shown = ui.canvas.ellipsize(&text, 11.0, hint.w);
         ui.canvas
-            .text_in(hint, &text, 11.0, theme.text_secondary);
+            .text_in(hint, &shown, 11.0, theme.text_secondary);
     } else if let Some(status) = &state.status {
-        ui.canvas.text_in(hint, status, 11.0, theme.success);
+        let shown = ui.canvas.ellipsize(status, 11.0, hint.w);
+        ui.canvas.text_in(hint, &shown, 11.0, theme.success);
     }
 
-    let _ = cfg;
     action
 }
 
@@ -380,17 +395,19 @@ fn draw_agenda(
     state: &mut CalendarState,
     store: &CalendarStore,
     bounds: Rect,
+    lang: Lang,
     action: &mut Option<CalendarAction>,
 ) {
     let theme = ui.theme.clone();
     if bounds.h < 40.0 {
         return;
     }
+    let occurrences = store.occurrences_on(state.selected);
     let heading = format!(
         "{} {} {}",
-        weekday_name(state.selected.weekday()),
+        weekday_name_lang(state.selected.weekday(), lang),
         state.selected.day(),
-        month_name(state.selected.month())
+        month_name_lang(state.selected.month(), lang)
     );
     ui.canvas.text_in(
         Rect::new(bounds.x, bounds.y, bounds.w, 20.0),
@@ -400,15 +417,29 @@ fn draw_agenda(
     );
     ui.canvas.text_right(
         Rect::new(bounds.x, bounds.y, bounds.w, 20.0),
-        &format!("{} events", store.occurrences_on(state.selected).len()),
+        &format!("{} {}", occurrences.len(), tr(lang, "shell.events")),
         11.0,
         theme.text_secondary,
     );
 
     let list_top = bounds.y + 24.0;
     let row_height = 38.0;
-    let available = ((bounds.bottom() - list_top) / row_height).floor().max(0.0) as usize;
-    let occurrences = store.occurrences_on(state.selected);
+    // Reserve the reminder block at the bottom first (capped to what fits
+    // while leaving room for at least one agenda row), so agenda rows are
+    // never drawn underneath it.
+    let reminders = store.pending_reminders();
+    let mut reminder_rows = reminders.len().min(2);
+    while reminder_rows > 0
+        && bounds.bottom() - (22.0 + reminder_rows as f32 * 26.0) < list_top + row_height
+    {
+        reminder_rows -= 1;
+    }
+    let agenda_bottom = if reminder_rows > 0 {
+        bounds.bottom() - (22.0 + reminder_rows as f32 * 26.0)
+    } else {
+        bounds.bottom()
+    };
+    let available = ((agenda_bottom - list_top) / row_height).floor().max(0.0) as usize;
     let start = (state.agenda_scroll as usize).min(occurrences.len().saturating_sub(1));
     for (offset, occurrence) in occurrences.iter().skip(start).take(available).enumerate() {
         let index = start + offset;
@@ -429,26 +460,31 @@ fn draw_agenda(
             vetro_core::theme::Rgba::from_hex(&occurrence.color).unwrap_or(theme.accent),
         );
         let time = if occurrence.all_day {
-            "All day".to_string()
+            match lang {
+                Lang::It => "Tutto il giorno".to_string(),
+                Lang::En => "All day".to_string(),
+            }
         } else {
             occurrence.start.format("%H:%M").to_string()
         };
+        // "Tutto il giorno" needs a wider column than "15:30".
+        let title_x = if occurrence.all_day { 108.0 } else { 72.0 };
         ui.canvas.text_in(
-            Rect::new(rect.x + 10.0, rect.y, 58.0, rect.h),
+            Rect::new(rect.x + 10.0, rect.y, title_x - 14.0, rect.h),
             &time,
             11.5,
             theme.text_secondary,
         );
         let title = ui
             .canvas
-            .ellipsize(&occurrence.title, 12.5, rect.w - 90.0);
+            .ellipsize(&occurrence.title, 12.5, rect.w - title_x - 26.0);
         let title_color = if occurrence.done {
             theme.text_disabled
         } else {
             theme.text
         };
         ui.canvas.text_in(
-            Rect::new(rect.x + 72.0, rect.y, rect.w - 90.0, rect.h),
+            Rect::new(rect.x + title_x, rect.y, rect.w - title_x - 26.0, rect.h),
             &title,
             12.5,
             title_color,
@@ -469,23 +505,23 @@ fn draw_agenda(
     if occurrences.is_empty() {
         ui.canvas.text_in(
             Rect::new(bounds.x, list_top, bounds.w, 20.0),
-            tr(state_lang(), "shell.nothing"),
+            tr(lang, "shell.nothing"),
             11.5,
             theme.text_disabled,
         );
     }
 
-    // Pending reminders, so the calendar doubles as a to-do list.
-    let reminders = store.pending_reminders();
-    let reminder_top = bounds.bottom() - (reminders.len().min(2) as f32 * 26.0) - 22.0;
-    if reminder_top > list_top + 30.0 && !reminders.is_empty() {
+    // Pending reminders, so the calendar doubles as a to-do list. The space
+    // was reserved above, so this never overlaps the agenda rows.
+    if reminder_rows > 0 {
+        let reminder_top = bounds.bottom() - reminder_rows as f32 * 26.0;
         ui.canvas.text_in(
-            Rect::new(bounds.x, reminder_top - 18.0, bounds.w, 16.0),
-            tr(state_lang(), "shell.reminders"),
+            Rect::new(bounds.x, reminder_top - 20.0, bounds.w, 16.0),
+            tr(lang, "shell.reminders"),
             11.0,
             theme.text_secondary,
         );
-        for (index, reminder) in reminders.iter().take(2).enumerate() {
+        for (index, reminder) in reminders.iter().take(reminder_rows).enumerate() {
             let rect = Rect::new(
                 bounds.x,
                 reminder_top + index as f32 * 26.0,
@@ -511,36 +547,84 @@ fn draw_agenda(
 }
 
 pub fn month_name(month: u32) -> &'static str {
-    match month {
-        1 => "January",
-        2 => "February",
-        3 => "March",
-        4 => "April",
-        5 => "May",
-        6 => "June",
-        7 => "July",
-        8 => "August",
-        9 => "September",
-        10 => "October",
-        11 => "November",
-        _ => "December",
+    month_name_lang(month, Lang::En)
+}
+
+pub fn month_name_lang(month: u32, lang: Lang) -> &'static str {
+    match (lang, month) {
+        (Lang::It, 1) => "Gennaio",
+        (Lang::It, 2) => "Febbraio",
+        (Lang::It, 3) => "Marzo",
+        (Lang::It, 4) => "Aprile",
+        (Lang::It, 5) => "Maggio",
+        (Lang::It, 6) => "Giugno",
+        (Lang::It, 7) => "Luglio",
+        (Lang::It, 8) => "Agosto",
+        (Lang::It, 9) => "Settembre",
+        (Lang::It, 10) => "Ottobre",
+        (Lang::It, 11) => "Novembre",
+        (Lang::It, _) => "Dicembre",
+        (Lang::En, 1) => "January",
+        (Lang::En, 2) => "February",
+        (Lang::En, 3) => "March",
+        (Lang::En, 4) => "April",
+        (Lang::En, 5) => "May",
+        (Lang::En, 6) => "June",
+        (Lang::En, 7) => "July",
+        (Lang::En, 8) => "August",
+        (Lang::En, 9) => "September",
+        (Lang::En, 10) => "October",
+        (Lang::En, 11) => "November",
+        (Lang::En, _) => "December",
     }
 }
 
-/// The calendar view keeps its own language so the shell can switch it without
-/// threading a `Lang` through every call.
-fn state_lang() -> vetro_core::Lang {
-    vetro_core::Lang::resolve("")
+pub fn weekday_name(day: Weekday) -> &'static str {
+    weekday_name_lang(day, Lang::En)
 }
 
-pub fn weekday_name(day: Weekday) -> &'static str {
-    match day {
-        Weekday::Mon => "Monday",
-        Weekday::Tue => "Tuesday",
-        Weekday::Wed => "Wednesday",
-        Weekday::Thu => "Thursday",
-        Weekday::Fri => "Friday",
-        Weekday::Sat => "Saturday",
-        Weekday::Sun => "Sunday",
+pub fn weekday_name_lang(day: Weekday, lang: Lang) -> &'static str {
+    match (lang, day) {
+        (Lang::It, Weekday::Mon) => "Lunedì",
+        (Lang::It, Weekday::Tue) => "Martedì",
+        (Lang::It, Weekday::Wed) => "Mercoledì",
+        (Lang::It, Weekday::Thu) => "Giovedì",
+        (Lang::It, Weekday::Fri) => "Venerdì",
+        (Lang::It, Weekday::Sat) => "Sabato",
+        (Lang::It, Weekday::Sun) => "Domenica",
+        (Lang::En, Weekday::Mon) => "Monday",
+        (Lang::En, Weekday::Tue) => "Tuesday",
+        (Lang::En, Weekday::Wed) => "Wednesday",
+        (Lang::En, Weekday::Thu) => "Thursday",
+        (Lang::En, Weekday::Fri) => "Friday",
+        (Lang::En, Weekday::Sat) => "Saturday",
+        (Lang::En, Weekday::Sun) => "Sunday",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrows_keep_month_synced_to_selected() {
+        let cfg = Config::default();
+        let today = NaiveDate::from_ymd_opt(2026, 1, 31).unwrap();
+        let mut state = CalendarState::new(today, &cfg);
+        let key = vetro_core::KeyPress {
+            keysym: vetro_core::keys::sym::RIGHT,
+            pressed: true,
+            ..Default::default()
+        };
+        handle_key(&mut state, key);
+        assert_eq!(state.selected, NaiveDate::from_ymd_opt(2026, 2, 1).unwrap());
+        assert_eq!(state.month, NaiveDate::from_ymd_opt(2026, 2, 1).unwrap());
+    }
+
+    #[test]
+    fn italian_names() {
+        assert_eq!(month_name_lang(1, Lang::It), "Gennaio");
+        assert_eq!(weekday_name_lang(Weekday::Mon, Lang::It), "Lunedì");
+        assert_eq!(month_name_lang(1, Lang::En), "January");
     }
 }

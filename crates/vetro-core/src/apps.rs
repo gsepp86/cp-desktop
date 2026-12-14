@@ -56,8 +56,8 @@ impl Section {
             "AudioVideo" | "Audio" | "Video" | "Player" | "Recorder" | "Mixer" => {
                 Section::Multimedia
             }
-            "Development" | "IDE" | "Debugger" | "GUIDesigner" | "Profiling" | "RevisionControl"
-            | "Translation" | "Building" => Section::Development,
+            "Development" | "IDE" | "Debugger" | "GUIDesigner" | "Profiling"
+            | "RevisionControl" | "Translation" | "Building" => Section::Development,
             "Education" | "Science" | "Math" | "Languages" | "Teaching" => Section::Education,
             "Game" | "ActionGame" | "AdventureGame" | "ArcadeGame" | "BoardGame" | "BlocksGame"
             | "CardGame" | "KidsGame" | "LogicGame" | "RolePlaying" | "Shooter" | "Simulation"
@@ -71,13 +71,13 @@ impl Section {
             "Office" | "WordProcessor" | "Spreadsheet" | "Presentation" | "Calendar"
             | "ContactManagement" | "Database" | "Dictionary" | "Chart" | "FlowChart"
             | "ProjectManagement" => Section::Office,
-            "Settings" | "DesktopSettings" | "HardwareSettings" | "PackageManager"
-            | "Security" | "Accessibility" => Section::Settings,
+            "Settings" | "DesktopSettings" | "HardwareSettings" | "PackageManager" | "Security"
+            | "Accessibility" => Section::Settings,
             "System" | "FileManager" | "TerminalEmulator" | "FileTools" | "Monitor" => {
                 Section::System
             }
-            "Utility" | "TextEditor" | "Archiving" | "Compression" | "Calculator"
-            | "Clock" | "Documentation" | "Core" | "Amusement" => Section::Utilities,
+            "Utility" | "TextEditor" | "Archiving" | "Compression" | "Calculator" | "Clock"
+            | "Documentation" | "Core" | "Amusement" => Section::Utilities,
             _ => return None,
         };
         Some(section)
@@ -96,6 +96,8 @@ pub struct AppEntry {
     pub categories: Vec<String>,
     pub keywords: Vec<String>,
     pub terminal: bool,
+    /// `Path=` working directory, when the desktop file sets one.
+    pub working_dir: Option<PathBuf>,
     pub hidden: bool,
     pub startup_wm_class: Option<String>,
 }
@@ -120,23 +122,53 @@ impl AppEntry {
         let (program, args) = argv
             .split_first()
             .ok_or_else(|| format!("{}: empty Exec", self.id))?;
-        let mut command = if self.terminal {
-            let mut cmd = std::process::Command::new("x-terminal-emulator");
-            cmd.arg("-e").arg(program).args(args);
-            cmd
+        // Terminal=true: x-terminal-emulator only exists on Debian-likes;
+        // fall through the common terminals until one spawns.
+        let attempts: Vec<(String, Vec<String>)> = if self.terminal {
+            [
+                ("x-terminal-emulator", vec!["-e"]),
+                ("gnome-terminal", vec!["--"]),
+                ("konsole", vec!["-e"]),
+                ("xfce4-terminal", vec!["-e"]),
+                ("foot", vec![]),
+                ("alacritty", vec!["-e"]),
+                ("kitty", vec![]),
+            ]
+            .into_iter()
+            .map(|(term, prefix)| {
+                let mut full: Vec<String> = prefix.into_iter().map(str::to_string).collect();
+                full.push(program.clone());
+                full.extend(args.iter().cloned());
+                (term.to_string(), full)
+            })
+            .collect()
         } else {
-            let mut cmd = std::process::Command::new(program);
-            cmd.args(args);
-            cmd
+            vec![(program.clone(), args.to_vec())]
         };
-        command
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        command
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("{}: {e}", program))
+        let mut last_err = String::new();
+        for (program, args) in attempts {
+            let mut command = std::process::Command::new(&program);
+            command
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            if let Some(dir) = &self.working_dir {
+                command.current_dir(dir);
+            }
+            match command.spawn() {
+                Ok(mut child) => {
+                    // Reap in a thread: the shell is long-lived and must not
+                    // accumulate a zombie per launched app.
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                    return Ok(());
+                }
+                Err(err) => last_err = format!("{program}: {err}"),
+            }
+        }
+        Err(last_err)
     }
 }
 
@@ -233,6 +265,12 @@ pub fn to_app_entry(id: &str, raw: &RawEntry) -> Option<AppEntry> {
     }
     let name = raw.localized("Name")?;
     let exec = raw.get("Exec")?.to_string();
+    // TryExec: hide entries whose binary is not actually installed.
+    if let Some(try_exec) = raw.get("TryExec") {
+        if !executable_exists(try_exec) {
+            return None;
+        }
+    }
     if raw
         .get("OnlyShowIn")
         .map(|v| !split_list(v).iter().any(|d| is_our_desktop(d)))
@@ -254,26 +292,42 @@ pub fn to_app_entry(id: &str, raw: &RawEntry) -> Option<AppEntry> {
         comment: raw.localized("Comment"),
         exec,
         icon: raw.get("Icon").map(|s| s.to_string()),
-        categories: raw
-            .get("Categories")
-            .map(split_list)
-            .unwrap_or_default(),
+        categories: raw.get("Categories").map(split_list).unwrap_or_default(),
         keywords: raw
             .localized("Keywords")
             .map(|v| split_list(&v))
             .unwrap_or_default(),
         terminal: raw.get("Terminal") == Some("true"),
+        working_dir: raw.get("Path").map(PathBuf::from),
         hidden: false,
         startup_wm_class: raw.get("StartupWMClass").map(|s| s.to_string()),
     })
 }
 
-/// Desktop names Vetro registers itself as, so `OnlyShowIn=XFCE` apps show up.
+/// Desktop names CP-Desktop registers itself as. Claiming GNOME/KDE here
+/// made `OnlyShowIn=GNOME` apps appear *and* `NotShowIn=KDE` apps vanish on
+/// a desktop that is neither.
 fn is_our_desktop(name: &str) -> bool {
     matches!(
         name,
-        "XDG" | "XFCE" | "GNOME" | "KDE" | "MATE" | "LXDE" | "vetro" | "Vetro"
+        "CP-Desktop" | "cpdesktop" | "CPDesktop" | "vetro" | "Vetro"
     )
+}
+
+/// Is `program` an executable file, searching `$PATH` for bare names?
+fn executable_exists(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let is_exec = |path: &Path| {
+        std::fs::metadata(path)
+            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    };
+    if program.contains('/') {
+        return is_exec(Path::new(program));
+    }
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| is_exec(&dir.join(program))))
+        .unwrap_or(false)
 }
 
 fn data_dirs() -> Vec<PathBuf> {
@@ -283,7 +337,8 @@ fn data_dirs() -> Vec<PathBuf> {
     } else {
         dirs.push(crate::home_dir().join(".local/share"));
     }
-    let list = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let list =
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
     for dir in list.split(':') {
         if !dir.is_empty() {
             dirs.push(PathBuf::from(dir));
@@ -301,7 +356,10 @@ fn walk_desktop_files(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        if is_dir {
+            // file_type does not follow symlinks: a symlinked tree cannot
+            // blow up the walk or loop back on itself.
             walk_desktop_files(&path, out, depth + 1);
         } else if path.extension().map(|e| e == "desktop").unwrap_or(false) {
             out.push(path);
@@ -311,16 +369,23 @@ fn walk_desktop_files(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
 
 /// Every application visible in the start menu, sorted by display name.
 pub fn load_all() -> Vec<AppEntry> {
+    clear_icon_cache();
     let mut seen: BTreeMap<String, AppEntry> = BTreeMap::new();
-    // Entries the user hid with `uninstall`: the user data dir comes first, so
-    // its override keeps the system copy from coming back.
-    let mut hidden: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // Ids already claimed by a higher-priority directory. An override claims
+    // its id even when it is hidden or filtered out (OnlyShowIn, missing
+    // Exec, broken TryExec): otherwise the system copy resurfaces and the
+    // user's override does nothing.
+    let mut claimed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for data_dir in data_dirs() {
         let applications = data_dir.join("applications");
         let mut files = Vec::new();
         walk_desktop_files(&applications, &mut files, 0);
         files.sort();
         for file in files {
+            // A .desktop file is a few KB; refuse to slurp unbounded files.
+            if std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0) > 1024 * 1024 {
+                continue;
+            }
             let Ok(text) = std::fs::read_to_string(&file) else {
                 continue;
             };
@@ -332,11 +397,7 @@ pub fn load_all() -> Vec<AppEntry> {
                 .unwrap_or(&file)
                 .to_string_lossy()
                 .replace('/', "-");
-            if seen.contains_key(&relative) || hidden.contains(&relative) {
-                continue;
-            }
-            if raw.get("Hidden") == Some("true") || raw.get("NoDisplay") == Some("true") {
-                hidden.insert(relative);
+            if !claimed.insert(relative.clone()) {
                 continue;
             }
             if let Some(entry) = to_app_entry(&relative, &raw) {
@@ -344,10 +405,7 @@ pub fn load_all() -> Vec<AppEntry> {
             }
         }
     }
-    let mut apps: Vec<AppEntry> = seen
-        .into_values()
-        .filter(|app| !hidden.contains(&app.id))
-        .collect();
+    let mut apps: Vec<AppEntry> = seen.into_values().collect();
     apps.sort_by(|a, b| {
         a.name
             .to_lowercase()
@@ -365,11 +423,7 @@ pub fn categorize(apps: &[AppEntry]) -> Vec<(Section, Vec<usize>)> {
     }
     Section::ALL
         .iter()
-        .filter_map(|section| {
-            buckets
-                .remove(section)
-                .map(|indices| (*section, indices))
-        })
+        .filter_map(|section| buckets.remove(section).map(|indices| (*section, indices)))
         .collect()
 }
 
@@ -377,13 +431,12 @@ pub fn categorize(apps: &[AppEntry]) -> Vec<(Section, Vec<usize>)> {
 /// beats comment text, with a light subsequence bonus so "ffx" finds Firefox.
 pub fn search(apps: &[AppEntry], query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return (0..apps.len()).collect();
+    }
     let mut scored: Vec<(i32, usize)> = Vec::new();
     for (index, app) in apps.iter().enumerate() {
-        let score = if query.is_empty() {
-            0
-        } else {
-            score_app(app, &query)
-        };
+        let score = score_app(app, &query);
         if score > 0 {
             scored.push((score, index));
         }
@@ -398,10 +451,10 @@ fn score_app(app: &AppEntry, query: &str) -> i32 {
         return 1000;
     }
     if name.starts_with(query) {
-        return 900 - name.len() as i32;
+        return 900 - (name.len() as i32).min(800);
     }
     if name.contains(query) {
-        return 700 - name.len() as i32;
+        return 700 - (name.len() as i32).min(600);
     }
     for keyword in &app.keywords {
         let keyword = keyword.to_lowercase();
@@ -463,37 +516,48 @@ fn subsequence(haystack: &str, needle: &str) -> Option<i32> {
 pub fn parse_exec(exec: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current = String::new();
+    // Whether the current argument exists at all: `""` is a real empty
+    // argument, a bare `%u` field code is not.
+    let mut started = false;
     let mut quoted = false;
     let mut chars = exec.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '\\' => {
+                started = true;
                 if let Some(next) = chars.next() {
                     current.push(next);
                 }
             }
-            '"' => quoted = !quoted,
+            '"' => {
+                started = true;
+                quoted = !quoted;
+            }
             ' ' | '\t' if !quoted => {
-                if !current.is_empty() {
+                if started {
                     args.push(std::mem::take(&mut current));
+                    started = false;
                 }
             }
             '%' => {
                 // Field codes: %f %F %u %U %d %D %n %N %i %c %k %v %m
                 if let Some(code) = chars.next() {
                     if code == '%' {
+                        started = true;
                         current.push('%');
                     }
                     // Everything else is a substitution we cannot fill in.
                 }
             }
-            other => current.push(other),
+            other => {
+                started = true;
+                current.push(other);
+            }
         }
     }
-    if !current.is_empty() {
+    if started {
         args.push(current);
     }
-    args.retain(|arg| !arg.is_empty());
     args
 }
 
@@ -503,6 +567,38 @@ pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
     if icon.is_empty() {
         return None;
     }
+    // Resolving probes hundreds of paths; the store/panel ask per frame.
+    // Cache hits and misses (cleared by `load_all`, e.g. after an install).
+    let cache = ICON_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(found) = map.get(icon) {
+            return found.clone();
+        }
+    }
+    let found = resolve_icon_uncached(icon);
+    if let Ok(mut map) = cache.lock() {
+        if map.len() >= 1024 {
+            map.clear();
+        }
+        map.insert(icon.to_string(), found.clone());
+    }
+    found
+}
+
+/// Drop cached icon resolutions (after installing/removing apps).
+pub fn clear_icon_cache() {
+    if let Some(cache) = ICON_CACHE.get() {
+        if let Ok(mut map) = cache.lock() {
+            map.clear();
+        }
+    }
+}
+
+static ICON_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, Option<PathBuf>>>,
+> = std::sync::OnceLock::new();
+
+fn resolve_icon_uncached(icon: &str) -> Option<PathBuf> {
     if icon.contains('/') {
         let path = PathBuf::from(icon);
         return if path.is_file() { Some(path) } else { None };
@@ -514,16 +610,23 @@ pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
         roots.push(crate::home_dir().join(".local/share/icons"));
     }
     roots.push(crate::home_dir().join(".icons"));
-    roots.push(PathBuf::from("/usr/local/share/icons"));
-    roots.push(PathBuf::from("/usr/share/icons"));
+    for dir in data_dirs().into_iter().skip(1) {
+        roots.push(dir.join("icons"));
+    }
     roots.push(PathBuf::from("/usr/share/pixmaps"));
+    // Icon=foo.png already carries its extension.
+    let file_name = if icon.ends_with(".png") {
+        icon.to_string()
+    } else {
+        format!("{icon}.png")
+    };
 
     const THEMES: [&str; 6] = ["", "hicolor", "Adwaita", "Yaru", "Papirus", "breeze"];
     const SIZES: [u32; 6] = [128, 96, 64, 256, 48, 512];
 
     for root in &roots {
         if root.ends_with("pixmaps") {
-            let candidate = root.join(format!("{icon}.png"));
+            let candidate = root.join(&file_name);
             if candidate.is_file() {
                 return Some(candidate);
             }
@@ -536,22 +639,30 @@ pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
                 } else {
                     root.join(theme).join(format!("{size}x{size}/apps"))
                 };
-                let candidate = dir.join(format!("{icon}.png"));
+                let candidate = dir.join(&file_name);
                 if candidate.is_file() {
                     return Some(candidate);
                 }
                 // Elementary/older layouts keep the size after the context.
                 let candidate = if theme.is_empty() {
-                    root.join("apps").join(size.to_string()).join(format!("{icon}.png"))
+                    root.join("apps").join(size.to_string()).join(&file_name)
                 } else {
                     root.join(theme)
                         .join("apps")
                         .join(size.to_string())
-                        .join(format!("{icon}.png"))
+                        .join(&file_name)
                 };
                 if candidate.is_file() {
                     return Some(candidate);
                 }
+            }
+            let scalable = if theme.is_empty() {
+                root.join("scalable/apps").join(&file_name)
+            } else {
+                root.join(theme).join("scalable/apps").join(&file_name)
+            };
+            if scalable.is_file() {
+                return Some(scalable);
             }
         }
     }
@@ -588,8 +699,17 @@ fn package_list(program: &str, args: &[&str]) -> Vec<String> {
 pub fn hide_path(id: &str) -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
         .unwrap_or_else(|| crate::home_dir().join(".local/share"));
-    base.join("applications").join(id)
+    // The id must stay a plain file name: no separators, no `..` traversal.
+    let mut name: String = id
+        .chars()
+        .map(|c| if c == '/' || c == '\\' { '-' } else { c })
+        .collect();
+    if name.is_empty() || name == "." || name == ".." || name.starts_with('.') {
+        name = "hidden.desktop".to_string();
+    }
+    base.join("applications").join(name)
 }
 
 /// Decide how to uninstall: a Flatpak or Snap package when the desktop id
@@ -606,19 +726,22 @@ pub fn uninstall_plan(app: &AppEntry) -> Uninstall {
                 "uninstall".into(),
                 "--noninteractive".into(),
                 "-y".into(),
+                "--".into(),
                 stem.to_string(),
             ],
         };
     }
-    // Snap desktop files are named `<snap>_<app>.desktop`.
+    // Snap desktop files are named `<snap>_<app>.desktop`. `snap list`
+    // prints whole table rows, so compare the first column only.
     let snap_name = stem.split('_').next().unwrap_or(stem);
-    if package_list("snap", &["list"])
-        .iter()
-        .any(|name| name == snap_name)
+    if crate::store_catalog::valid_package_id(snap_name)
+        && package_list("snap", &["list"])
+            .iter()
+            .any(|line| line.split_whitespace().next() == Some(snap_name))
     {
         return Uninstall::Package {
             program: "snap".into(),
-            args: vec!["remove".into(), snap_name.to_string()],
+            args: vec!["remove".into(), "--".into(), snap_name.to_string()],
         };
     }
     Uninstall::Hide(hide_path(&app.id))
@@ -642,11 +765,25 @@ pub fn uninstall(app: &AppEntry) -> Result<String, String> {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             }
+            // Never destroy an existing user override (customisations):
+            // move it aside first, unless it is already one of our hides.
+            if let Ok(existing) = std::fs::read_to_string(&path) {
+                if !existing.contains("X-CP-Desktop-Hidden=true") {
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let backup = path.with_extension(format!("desktop.bak-{ts}"));
+                    std::fs::rename(&path, &backup)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                }
+            }
             let body = format!(
                 "[Desktop Entry]\nType=Application\nName={}\nExec=true\nHidden=true\nNoDisplay=true\nX-CP-Desktop-Hidden=true\n",
                 app.name.replace(['\n', '\r'], " ")
             );
-            std::fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))?;
+            crate::write_atomic(&path, body.as_bytes())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
             Ok(app.name.clone())
         }
     }
@@ -686,7 +823,10 @@ mod tests {
             parse_exec("\"my app\" --flag=\"a b\""),
             vec!["my app", "--flag=a b"]
         );
-        assert_eq!(parse_exec("sh -c \"printf 100%%\""), vec!["sh", "-c", "printf 100%"]);
+        assert_eq!(
+            parse_exec("sh -c \"printf 100%%\""),
+            vec!["sh", "-c", "printf 100%"]
+        );
     }
 
     #[test]
@@ -710,6 +850,7 @@ mod tests {
                 categories: vec![],
                 keywords: vec![],
                 terminal: false,
+                working_dir: None,
                 hidden: false,
                 startup_wm_class: None,
             },
@@ -723,6 +864,7 @@ mod tests {
                 categories: vec![],
                 keywords: vec!["internet".into()],
                 terminal: false,
+                working_dir: None,
                 hidden: false,
                 startup_wm_class: None,
             },
@@ -730,5 +872,35 @@ mod tests {
         assert_eq!(search(&apps, "fir"), vec![1]);
         assert_eq!(search(&apps, "ffx"), vec![1]);
         assert!(search(&apps, "zzz").is_empty());
+    }
+
+    #[test]
+    fn only_show_in_semantics_are_ours_only() {
+        let gnome = "[Desktop Entry]\nType=Application\nName=x\nExec=x\nOnlyShowIn=GNOME;\n";
+        assert!(to_app_entry("x.desktop", &parse_desktop(gnome).unwrap()).is_none());
+        let not_kde = "[Desktop Entry]\nType=Application\nName=x\nExec=x\nNotShowIn=KDE;\n";
+        assert!(to_app_entry("x.desktop", &parse_desktop(not_kde).unwrap()).is_some());
+        let ours = "[Desktop Entry]\nType=Application\nName=x\nExec=x\nOnlyShowIn=CP-Desktop;\n";
+        assert!(to_app_entry("x.desktop", &parse_desktop(ours).unwrap()).is_some());
+    }
+
+    #[test]
+    fn try_exec_and_path_are_honoured() {
+        let missing = "[Desktop Entry]\nType=Application\nName=x\nExec=x\nTryExec=/nonexistent/cpdesktop-nope\n";
+        assert!(to_app_entry("x.desktop", &parse_desktop(missing).unwrap()).is_none());
+        let with_path = "[Desktop Entry]\nType=Application\nName=x\nExec=x\nPath=/tmp\n";
+        let entry = to_app_entry("x.desktop", &parse_desktop(with_path).unwrap()).unwrap();
+        assert_eq!(entry.working_dir, Some(PathBuf::from("/tmp")));
+    }
+
+    #[test]
+    fn hide_path_cannot_traverse() {
+        assert!(hide_path("../../etc/passwd").ends_with("applications/hidden.desktop"));
+        assert!(hide_path("..").ends_with("applications/hidden.desktop"));
+    }
+
+    #[test]
+    fn exec_preserves_empty_quoted_argument() {
+        assert_eq!(parse_exec("app \"\" %u"), vec!["app", ""]);
     }
 }

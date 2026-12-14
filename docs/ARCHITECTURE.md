@@ -1,6 +1,7 @@
 # Architecture
 
-Vetro is four crates with a strict direction of dependencies:
+CP-Desktop (the crates still carry the old Vetro name) is four crates with a
+strict direction of dependencies:
 
 ```
 vetro-core ──► vetro-calendar ──► vetro-ui ──► vetro-shell
@@ -25,8 +26,10 @@ The build is green: `cargo check --workspace --all-targets` and
   Nothing in here knows about Wayland or X11, so every surface can be rendered
   offscreen and tested.
 * **vetro-shell** — `platform.rs` defines the only trait the shell uses;
-  `x11.rs` and `wayland.rs` implement it; `app.rs` is the loop; `bin/` holds the
-  five binaries.
+  `x11.rs` and `wayland.rs` implement it; `app.rs` is the loop; `bin/` holds
+  the seven binaries: `cpdesktop-panel`, `cpdesktop-settings`,
+  `cpdesktop-calendar`, `cpdesktop-screensaver`, `cpdesktop-powerd`,
+  `cpdesktop-store` and `cpdesktop-setup`.
 
 ## The frame
 

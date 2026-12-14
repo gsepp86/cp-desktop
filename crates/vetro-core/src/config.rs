@@ -509,8 +509,11 @@ impl Config {
         crate::config_dir().join("config.toml")
     }
 
-    /// Load the config, repairing it in place when it is missing or broken.
-    /// Returns every problem that was fixed so the caller can log it.
+    /// Load the config. A missing file is created with defaults; a corrupt
+    /// file is renamed to `config.toml.broken-<ts>` first, so one typo never
+    /// silently destroys pinned apps or the API key. If the backup rename
+    /// fails, defaults are used in memory but nothing is written over the
+    /// original. Returns every problem found so the caller can log it.
     pub fn load() -> (Config, Vec<String>) {
         let path = Self::path();
         let mut warnings = Vec::new();
@@ -518,29 +521,125 @@ impl Config {
             Ok(text) => text,
             Err(err) => {
                 let cfg = Config::default();
-                if err.kind() != std::io::ErrorKind::NotFound {
-                    warnings.push(format!("{}: {err}", path.display()));
-                }
-                if let Err(err) = cfg.save() {
-                    warnings.push(format!("cannot write {}: {err}", path.display()));
+                if err.kind() == std::io::ErrorKind::NotFound {
+                    if let Err(err) = cfg.save() {
+                        warnings.push(format!("cannot write {}: {err}", path.display()));
+                    }
+                } else {
+                    // Unreadable for another reason (permissions…): do not
+                    // overwrite a file we could not even read.
+                    warnings.push(format!(
+                        "{}: {err}; using defaults, file left untouched",
+                        path.display()
+                    ));
                 }
                 return (cfg, warnings);
             }
         };
         match toml::from_str::<Config>(&text) {
-            Ok(cfg) => (cfg, warnings),
+            Ok(mut cfg) => {
+                cfg.validate();
+                (cfg, warnings)
+            }
             Err(err) => {
-                warnings.push(format!("{} is invalid ({err}); using defaults", path.display()));
                 let cfg = Config::default();
-                let _ = cfg.save();
+                match crate::backup_broken_file(&path) {
+                    Ok(backup) => {
+                        warnings.push(format!(
+                            "{} is invalid ({err}); original kept as {}, using defaults",
+                            path.display(),
+                            backup.display()
+                        ));
+                        if let Err(err) = cfg.save() {
+                            warnings.push(format!("cannot write {}: {err}", path.display()));
+                        }
+                    }
+                    Err(backup_err) => {
+                        warnings.push(format!(
+                            "{} is invalid ({err}) and could not be backed up ({backup_err}); using defaults, file left untouched",
+                            path.display()
+                        ));
+                    }
+                }
                 (cfg, warnings)
             }
         }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let text = toml::to_string_pretty(self).unwrap_or_default();
+        let text = toml::to_string_pretty(self)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
         crate::write_atomic(&Self::path(), text.as_bytes())
+    }
+
+    /// Clamp every numeric field to its sane range. Hand-edited TOML can hold
+    /// `nan`, `inf` or negative heights that the settings UI would never
+    /// produce; those must not reach the renderer.
+    pub fn validate(&mut self) {
+        fn clamp(value: f32, lo: f32, hi: f32, default: f32) -> f32 {
+            if value.is_finite() {
+                value.clamp(lo, hi)
+            } else {
+                default
+            }
+        }
+        let d = Config::default();
+        self.theme.transparency = clamp(self.theme.transparency, 0.0, 0.9, d.theme.transparency);
+        self.theme.animation_speed = clamp(self.theme.animation_speed, 0.25, 3.0, 1.0);
+        self.theme.corner_radius =
+            clamp(self.theme.corner_radius, 0.0, 24.0, d.theme.corner_radius);
+        self.panel.height = clamp(self.panel.height, 36.0, 96.0, d.panel.height);
+        self.panel.icon_size = clamp(self.panel.icon_size, 16.0, 64.0, d.panel.icon_size);
+        self.panel.workspaces = self.panel.workspaces.clamp(1, 16);
+        self.panel.thumbnail_height = clamp(
+            self.panel.thumbnail_height,
+            48.0,
+            400.0,
+            d.panel.thumbnail_height,
+        );
+        self.panel.thumbnail_max_width = clamp(
+            self.panel.thumbnail_max_width,
+            80.0,
+            800.0,
+            d.panel.thumbnail_max_width,
+        );
+        self.panel.scale = clamp(self.panel.scale, 0.0, 4.0, 0.0);
+        self.panel.corner_delay_ms = self.panel.corner_delay_ms.min(10_000);
+        self.panel.thumbnail_delay_ms = self.panel.thumbnail_delay_ms.min(10_000);
+        self.gestures.fingers = self.gestures.fingers.clamp(2, 5);
+        self.gestures.threshold_px = clamp(
+            self.gestures.threshold_px,
+            16.0,
+            400.0,
+            d.gestures.threshold_px,
+        );
+        self.gestures.velocity_px_ms = clamp(
+            self.gestures.velocity_px_ms,
+            0.0,
+            5.0,
+            d.gestures.velocity_px_ms,
+        );
+        self.gestures.edge_guard_px = clamp(
+            self.gestures.edge_guard_px,
+            0.0,
+            200.0,
+            d.gestures.edge_guard_px,
+        );
+        self.power.dim_level = clamp(self.power.dim_level, 0.05, 1.0, d.power.dim_level);
+        self.power.battery_suspend_at = self.power.battery_suspend_at.min(100);
+        self.sound.volume = clamp(self.sound.volume, 0.0, 1.0, d.sound.volume);
+        self.display.scale = clamp(self.display.scale, 0.0, 4.0, 0.0);
+        self.assistant.max_lines = self.assistant.max_lines.clamp(1, 12);
+        self.calendar.day_start_hour = self.calendar.day_start_hour.min(23);
+        self.calendar.day_end_hour = self.calendar.day_end_hour.min(23);
+        if self.calendar.day_end_hour <= self.calendar.day_start_hour {
+            self.calendar.day_start_hour = d.calendar.day_start_hour;
+            self.calendar.day_end_hour = d.calendar.day_end_hour;
+        }
+        self.calendar.default_reminder_min = self.calendar.default_reminder_min.min(90 * 24 * 60);
+        self.calendar.snooze_min = self.calendar.snooze_min.clamp(1, 60);
+        self.calendar.agenda_days = self.calendar.agenda_days.clamp(1, 60);
+        self.wallpaper.every_min = self.wallpaper.every_min.min(7 * 24 * 60);
     }
 
     /// The interface language, honouring the explicit setting then `$LANG`.
@@ -556,10 +655,16 @@ impl Config {
             S::ThemeMode(mode) => self.theme.mode = *mode,
             S::ThemeStyle(style) => self.theme.style = *style,
             S::Accent(hex) => self.theme.accent = hex.clone(),
-            S::Transparency(v) => self.theme.transparency = v.clamp(0.0, 0.9),
-            S::CornerRadius(v) => self.theme.corner_radius = v.clamp(0.0, 24.0),
+            S::Transparency(v) => {
+                self.theme.transparency = finite_clamp(*v, 0.0, 0.9, self.theme.transparency)
+            }
+            S::CornerRadius(v) => {
+                self.theme.corner_radius = finite_clamp(*v, 0.0, 24.0, self.theme.corner_radius)
+            }
             S::Animations(on) => self.theme.animations = *on,
-            S::AnimationSpeed(v) => self.theme.animation_speed = v.clamp(0.25, 3.0),
+            S::AnimationSpeed(v) => {
+                self.theme.animation_speed = finite_clamp(*v, 0.25, 3.0, self.theme.animation_speed)
+            }
             S::PanelPosition(p) => self.panel.position = *p,
             S::StartMenuStyle(style) => self.panel.start_menu = *style,
             S::HotCorners(on) => self.panel.hot_corners = *on,
@@ -567,16 +672,21 @@ impl Config {
                 "top-left" => self.panel.corner_top_left = action.clone(),
                 "top-right" => self.panel.corner_top_right = action.clone(),
                 "bottom-left" => self.panel.corner_bottom_left = action.clone(),
-                _ => self.panel.corner_bottom_right = action.clone(),
+                "bottom-right" => self.panel.corner_bottom_right = action.clone(),
+                _ => {} // Unknown corner: ignore instead of writing the wrong one.
             },
             S::Workspaces(count) => self.panel.workspaces = (*count).clamp(1, 16),
             S::ShowWorkspaces(on) => self.panel.show_workspaces = *on,
             S::IconStyle(style) => self.theme.icons = *style,
-            S::Volume(value) => self.sound.volume = value.clamp(0.0, 1.0),
+            S::Volume(value) => {
+                self.sound.volume = finite_clamp(*value, 0.0, 1.0, self.sound.volume)
+            }
             S::Muted(on) => self.sound.muted = *on,
             S::SystemSounds(on) => self.sound.system_sounds = *on,
             S::Mixer(name) => self.sound.mixer = name.clone(),
-            S::DisplayScale(value) => self.display.scale = value.clamp(0.0, 4.0),
+            S::DisplayScale(value) => {
+                self.display.scale = finite_clamp(*value, 0.0, 4.0, self.display.scale)
+            }
             S::DisplayMode(mode) => self.display.mode = mode.clone(),
             S::AssistantEnabled(on) => self.assistant.enabled = *on,
             S::AssistantProvider(provider) => self.assistant.provider = provider.clone(),
@@ -589,7 +699,8 @@ impl Config {
                 "flatpak" => self.store.show_flatpak = *on,
                 "snap" => self.store.show_snap = *on,
                 "native" => self.store.show_native = *on,
-                _ => self.store.show_appimage = *on,
+                "appimage" => self.store.show_appimage = *on,
+                _ => {} // Unknown format: ignore instead of toggling AppImage.
             },
             S::StoreOnlyInstalled(on) => self.store.only_installed = *on,
             S::WallpaperEnabled(on) => self.wallpaper.enabled = *on,
@@ -597,15 +708,21 @@ impl Config {
             S::WallpaperEvery(minutes) => self.wallpaper.every_min = *minutes,
             S::WallpaperMode(mode) => self.wallpaper.mode = mode.clone(),
             S::WallpaperShuffle(on) => self.wallpaper.shuffle = *on,
-            S::PanelHeight(v) => self.panel.height = v.clamp(36.0, 96.0),
+            S::PanelHeight(v) => {
+                self.panel.height = finite_clamp(*v, 36.0, 96.0, self.panel.height)
+            }
             S::PanelLabels(on) => self.panel.show_labels = *on,
+            S::PanelReserveSpace(on) => self.panel.reserve_space = *on,
             S::Clock24h(on) => self.panel.clock_24h = *on,
             S::ClockSeconds(on) => self.panel.show_seconds = *on,
             S::Thumbnails(on) => self.panel.thumbnails = *on,
             S::ThumbnailDelay(v) => self.panel.thumbnail_delay_ms = *v,
             S::Gestures(on) => self.gestures.enabled = *on,
             S::GestureFingers(n) => self.gestures.fingers = (*n).clamp(2, 5),
-            S::GestureThreshold(v) => self.gestures.threshold_px = v.clamp(16.0, 400.0),
+            S::GestureThreshold(v) => {
+                self.gestures.threshold_px =
+                    finite_clamp(*v, 16.0, 400.0, self.gestures.threshold_px)
+            }
             S::GestureBinding { slot, action } => self.gestures.set_binding(slot, action),
             S::PowerEnabled(on) => self.power.enabled = *on,
             S::DimAfter(secs) => self.power.dim_after_secs = *secs,
@@ -667,5 +784,56 @@ impl GestureSettings {
             "tap-three" => self.tap_three = action,
             _ => {}
         }
+    }
+}
+
+fn finite_clamp(value: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(lo, hi)
+    } else {
+        fallback
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::SettingChange;
+
+    #[test]
+    fn validate_repairs_hand_edited_values() {
+        let mut cfg = Config::default();
+        cfg.panel.height = -50.0;
+        cfg.panel.workspaces = 0;
+        cfg.sound.volume = f32::NAN;
+        cfg.theme.transparency = f32::INFINITY;
+        cfg.calendar.day_start_hour = 99;
+        cfg.calendar.day_end_hour = 99;
+        cfg.validate();
+        assert_eq!(cfg.panel.height, 36.0);
+        assert_eq!(cfg.panel.workspaces, 1);
+        assert_eq!(cfg.sound.volume, Config::default().sound.volume);
+        assert!(cfg.theme.transparency.is_finite());
+        assert!(cfg.calendar.day_start_hour < cfg.calendar.day_end_hour);
+    }
+
+    #[test]
+    fn apply_ignores_unknown_corner_and_format() {
+        let mut cfg = Config::default();
+        let before = cfg.panel.corner_bottom_right.clone();
+        cfg.apply(&SettingChange::CornerAction {
+            corner: "middle".into(),
+            action: "lock".into(),
+        });
+        assert_eq!(cfg.panel.corner_bottom_right, before);
+        cfg.apply(&SettingChange::StoreFormat {
+            format: "bogus".into(),
+            on: false,
+        });
+        assert!(cfg.store.show_appimage);
+        cfg.apply(&SettingChange::PanelReserveSpace(false));
+        assert!(!cfg.panel.reserve_space);
+        cfg.apply(&SettingChange::Volume(f32::NAN));
+        assert!(cfg.sound.volume.is_finite());
     }
 }

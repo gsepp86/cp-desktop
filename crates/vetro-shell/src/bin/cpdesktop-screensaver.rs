@@ -8,7 +8,7 @@ use chrono::{Local, Timelike};
 use std::time::{Duration, Instant};
 use vetro_core::config::{Config, ScreensaverStyle};
 use vetro_core::theme::Theme;
-use vetro_shell::platform::{self, Platform, PlatformEvent, SurfaceSpec};
+use vetro_shell::platform::{self, PlatformEvent, SurfaceSpec};
 use vetro_ui::screensaver::{draw, draw_dim, SaverState};
 use vetro_ui::{Canvas, Ui};
 
@@ -57,44 +57,66 @@ fn run(mode: &str) -> Result<(), String> {
 
     let started = Instant::now();
     let mut running = true;
-    let mut last_minute = 0i64;
+    let mut last_minute = -1i64;
+    let mut dirty = true;
+    // The pointer Enter that fires when the overlay appears under a resting
+    // cursor must not kill the saver instantly: remember where the pointer
+    // first was and only wake on real movement away from it.
+    let mut first_pointer: Option<(f32, f32)> = None;
 
     while running {
-        ui.begin_frame(1.0 / 30.0);
         let now = Local::now().naive_local();
         let minute = now.minute() as i64;
-        if dim {
-            draw_dim(&mut ui, 1.0 - config.power.dim_level);
-        } else {
-            draw(&mut ui, now, &state);
+        if minute != last_minute {
+            last_minute = minute;
+            dirty = true;
         }
-        ui.end_frame();
-        if platform.opaque() {
-            ui.canvas.flatten(vetro_core::theme::Rgba::BLACK);
+        if dirty || state.fade < 1.0 {
+            ui.begin_frame(1.0 / 30.0);
+            if dim {
+                draw_dim(&mut ui, 1.0 - config.power.dim_level.clamp(0.0, 1.0));
+            } else {
+                draw(&mut ui, now, &state);
+            }
+            ui.end_frame();
+            if platform.opaque() {
+                ui.canvas.flatten(vetro_core::theme::Rgba::BLACK);
+            }
+            platform.present(id, &ui.canvas)?;
+            state.fade = (state.fade + 0.08).min(1.0);
+            dirty = false;
         }
-        platform.present(id, &ui.canvas)?;
 
-        state.fade = (state.fade + 0.08).min(1.0);
-
-        // Any input closes the saver; the panel reopens it on the next idle.
-        for event in platform.poll(Duration::from_millis(120))? {
+        // Input closes the saver; the panel reopens it on the next idle.
+        // Poll slowly: a clock saver redraws once a minute, not 8x/second.
+        for event in platform.poll(Duration::from_millis(250))? {
             match event {
-                PlatformEvent::Pointer { .. }
-                | PlatformEvent::Button { .. }
-                | PlatformEvent::Scroll { .. }
-                | PlatformEvent::Key { .. } => running = false,
-                PlatformEvent::CloseRequest { .. } | PlatformEvent::Disconnected => running = false,
+                PlatformEvent::Pointer { x, y, .. } => match first_pointer {
+                    None => first_pointer = Some((x, y)),
+                    Some((fx, fy)) => {
+                        if (x - fx).abs() > 4.0 || (y - fy).abs() > 4.0 {
+                            running = false;
+                        }
+                    }
+                },
+                PlatformEvent::Button { pressed: true, .. }
+                | PlatformEvent::Scroll { .. } => running = false,
+                PlatformEvent::Key { key, .. } => {
+                    if key.pressed {
+                        running = false;
+                    }
+                }
+                PlatformEvent::CloseRequest { .. } | PlatformEvent::Disconnected => {
+                    running = false
+                }
                 PlatformEvent::Configure { width, height, .. } => {
                     ui.canvas.resize(width.max(1.0), height.max(1.0), scale)?;
+                    dirty = true;
                 }
                 _ => {}
             }
         }
 
-        // A clock only changes once a minute.
-        if minute != last_minute {
-            last_minute = minute;
-        }
         if started.elapsed().as_secs() > 8 * 60 * 60 {
             running = false;
         }

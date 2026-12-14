@@ -123,10 +123,34 @@ pub struct PrinterInfo {
     pub default: bool,
 }
 
+/// Which text field is being edited, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditField {
+    AssistantKey,
+    WallpaperDirectory,
+}
+
+impl EditField {
+    fn cap(self) -> usize {
+        match self {
+            EditField::AssistantKey => 512,
+            EditField::WallpaperDirectory => 1024,
+        }
+    }
+}
+
 pub struct SettingsState {
     pub page: SettingsPage,
     pub scroll: u32,
     pub lang: Lang,
+    /// Text field currently being edited (seeded from the config on click).
+    editing: Option<EditField>,
+    edit_text: String,
+    /// Last slider value actually emitted, so a drag does not send a change
+    /// (and a config save) on every frame.
+    slider_emitted: Option<(SettingsPage, u64, f32)>,
+    /// Slider value waiting for the drag to end before it is emitted.
+    slider_pending: Option<(SettingsPage, u64, f32)>,
     /// Devices page: printers and Bluetooth devices, refreshed on demand.
     pub printers: Vec<PrinterInfo>,
     pub bluetooth_devices: Vec<String>,
@@ -146,6 +170,10 @@ impl SettingsState {
             page,
             scroll: 0,
             lang,
+            editing: None,
+            edit_text: String::new(),
+            slider_emitted: None,
+            slider_pending: None,
             printers: Vec::new(),
             bluetooth_devices: Vec::new(),
             devices_loaded: false,
@@ -169,6 +197,58 @@ impl SettingsState {
         self.bluetooth_devices = list_bluetooth();
         self.current_mode = current_mode();
         self.devices_loaded = true;
+    }
+
+    /// True while a text field (API key, wallpaper folder) is being edited.
+    /// The shell needs this to tell "Escape cancels the edit" apart from
+    /// "Escape closes the window".
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+}
+
+/// Keyboard for the editable text fields. There was no key routing to the
+/// settings window before: the shell must call this on every key press and
+/// apply a returned event like one from [`draw`]. Escape cancels the edit
+/// (returns `None`, so check [`SettingsState::is_editing`] before the call
+/// if Escape would otherwise close the window); Enter commits.
+pub fn handle_key(state: &mut SettingsState, key: vetro_core::KeyPress) -> Option<SettingsEvent> {
+    use vetro_core::keys::sym;
+    let field = state.editing?;
+    if !key.pressed {
+        return None;
+    }
+    match key.keysym {
+        sym::ESCAPE => {
+            state.editing = None;
+            state.edit_text.clear();
+            None
+        }
+        sym::RETURN | sym::KP_ENTER => {
+            let value = state.edit_text.trim().to_string();
+            state.editing = None;
+            state.edit_text.clear();
+            Some(SettingsEvent::Change(match field {
+                EditField::AssistantKey => SettingChange::AssistantKey(value),
+                EditField::WallpaperDirectory => SettingChange::WallpaperDirectory(value),
+            }))
+        }
+        sym::BACKSPACE => {
+            state.edit_text.pop();
+            None
+        }
+        _ => {
+            if key.ctrl && key.text == Some('u') {
+                state.edit_text.clear();
+            } else if let Some(c) = key.text {
+                if !key.ctrl && !key.alt && !c.is_control() {
+                    if state.edit_text.chars().count() < field.cap() {
+                        state.edit_text.push(c);
+                    }
+                }
+            }
+            None
+        }
     }
 }
 
@@ -208,6 +288,15 @@ enum RowKind {
     },
     Accents(String),
     Language,
+    /// An editable text field; `value` is the current config value and
+    /// `placeholder` is shown when it is empty.
+    Text {
+        label: String,
+        field: EditField,
+        value: String,
+        placeholder: &'static str,
+        secret: bool,
+    },
     /// A read-only line with a button on the right.
     Info {
         label: String,
@@ -485,6 +574,22 @@ fn tail(secret: &str, count: usize) -> String {
     chars[start..].iter().collect()
 }
 
+/// The tail of `text` that fits `max_width`, prefixed with "…" when cut.
+fn tail_fit(ui: &mut Ui, text: &str, px: f32, max_width: f32) -> String {
+    if ui.canvas.text_width(text, px) <= max_width {
+        return text.to_string();
+    }
+    let mut start = text.len();
+    for (index, _) in text.char_indices().rev() {
+        let candidate = format!("…{}", &text[index..]);
+        if ui.canvas.text_width(&candidate, px) > max_width {
+            break;
+        }
+        start = index;
+    }
+    format!("…{}", &text[start..])
+}
+
 /// The i18n key for a gesture action, so corners and gestures read the same.
 fn action_key(action: vetro_core::GestureAction) -> &'static str {
     match action.id() {
@@ -572,7 +677,7 @@ fn rows_for(
                 "sys.reserve",
                 "sys.reserve.hint",
                 cfg.panel.reserve_space,
-                SettingChange::PanelLabels(cfg.panel.show_labels),
+                SettingChange::PanelReserveSpace(!cfg.panel.reserve_space),
             ));
             rows.push(section("sys.startmenu"));
             rows.push(choice(
@@ -970,15 +1075,12 @@ fn rows_for(
                 }),
             ));
             rows.push(RowDef {
-                kind: RowKind::Info {
+                kind: RowKind::Text {
                     label: tr(lang, "ai.key").to_string(),
-                    value: if cfg.assistant.api_key.is_empty() {
-                        "—".to_string()
-                    } else {
-                        // Never print the key itself.
-                        format!("…{}", tail(&cfg.assistant.api_key, 4))
-                    },
-                    action: Some(("config.toml", 0x5345_6001)),
+                    field: EditField::AssistantKey,
+                    value: cfg.assistant.api_key.clone(),
+                    placeholder: "sk-…",
+                    secret: true,
                 },
             });
             rows.push(choice(
@@ -1027,14 +1129,12 @@ fn rows_for(
                 SettingChange::WallpaperEnabled(!cfg.wallpaper.enabled),
             ));
             rows.push(RowDef {
-                kind: RowKind::Info {
+                kind: RowKind::Text {
                     label: tr(lang, "wall.dir").to_string(),
-                    value: if cfg.wallpaper.directory.is_empty() {
-                        "~/Pictures/Wallpapers".to_string()
-                    } else {
-                        cfg.wallpaper.directory.clone()
-                    },
-                    action: None,
+                    field: EditField::WallpaperDirectory,
+                    value: cfg.wallpaper.directory.clone(),
+                    placeholder: "~/Pictures/Wallpapers",
+                    secret: false,
                 },
             });
             rows.push(slider(
@@ -1226,6 +1326,7 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
     let lang = state.lang;
     let bounds = ui.canvas.bounds();
     ui.canvas.clear(theme.flyout_bg());
+    ui.block(bounds);
     let mut event = None;
 
     // Nav rail: flat, one highlight, no shadow.
@@ -1241,9 +1342,12 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
         theme.text,
     );
 
-    let mut y = 48.0;
+    // Compact the nav on short windows so every page stays reachable.
+    let nav_top = if bounds.h < 480.0 { 40.0 } else { 48.0 };
+    let nav_step = ((bounds.h - nav_top - 6.0) / SettingsPage::ALL.len() as f32).clamp(20.0, 34.0);
+    let mut y = nav_top;
     for page in SettingsPage::ALL {
-        let rect = Rect::new(8.0, y, rail_width - 16.0, 32.0);
+        let rect = Rect::new(8.0, y, rail_width - 16.0, nav_step - 2.0);
         let id = 0x5345_1000 + page as u64;
         let selected = state.page == page;
         let t = ui.t(id);
@@ -1269,15 +1373,18 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
         ui.canvas.text_in(
             Rect::new(rect.x + 30.0, rect.y, rect.w - 34.0, rect.h),
             tr(lang, page.title_key()),
-            12.0,
+            if nav_step < 26.0 { 11.0 } else { 12.0 },
             if selected { theme.text } else { theme.text_secondary },
         );
         ui.hit(id, rect, Cursor::Pointer);
         if ui.is_clicked(id) {
             state.page = page;
             state.scroll = 0;
+            state.editing = None;
+            state.edit_text.clear();
+            state.slider_pending = None;
         }
-        y += 34.0;
+        y += nav_step;
     }
 
     // Content.
@@ -1321,9 +1428,14 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
 
     for (index, row) in rows.iter().enumerate() {
         let rect = Rect::new(list.x, list.y + index as f32 * ROW - offset, list.w, ROW);
-        if rect.bottom() < list.y || rect.y > list.bottom() {
+        // Skip rows outside the list, and a bottom row that is less than
+        // half visible; a mostly-visible partial row is drawn, but its hit
+        // regions are clamped to the list below.
+        let visible_h = rect.bottom().min(list.bottom()) - rect.y.max(list.y);
+        if visible_h < ROW * 0.5 {
             continue;
         }
+        let hits_before = ui.hits.len();
         let id = 0x5345_2000 + index as u64;
         match &row.kind {
             RowKind::Section(label) => {
@@ -1485,8 +1597,42 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
                     theme.text_secondary,
                 );
                 let track = Rect::new(rect.x, rect.y + 26.0, rect.w - 8.0, 14.0);
-                if let Some(new_value) = widgets::slider(ui, id, track, *value) {
-                    event = Some(SettingsEvent::Change(change(new_value)));
+                // The knob follows the pending value while dragging, but a
+                // change is only emitted on a real step or when the drag
+                // ends, not on every frame.
+                let shown = match state.slider_pending {
+                    Some((page, pending_id, pending)) if page == state.page && pending_id == id => {
+                        pending
+                    }
+                    _ => *value,
+                };
+                match widgets::slider(ui, id, track, shown) {
+                    Some(new_value) => {
+                        let last = match state.slider_emitted {
+                            Some((page, emitted_id, emitted))
+                                if page == state.page && emitted_id == id =>
+                            {
+                                Some(emitted)
+                            }
+                            _ => None,
+                        };
+                        if last.map_or(true, |emitted| (new_value - emitted).abs() >= 0.01) {
+                            state.slider_emitted = Some((state.page, id, new_value));
+                            state.slider_pending = None;
+                            event = Some(SettingsEvent::Change(change(new_value)));
+                        } else {
+                            state.slider_pending = Some((state.page, id, new_value));
+                        }
+                    }
+                    None => {
+                        if let Some((page, pending_id, pending)) = state.slider_pending {
+                            if page == state.page && pending_id == id {
+                                state.slider_pending = None;
+                                state.slider_emitted = Some((state.page, id, pending));
+                                event = Some(SettingsEvent::Change(change(pending)));
+                            }
+                        }
+                    }
                 }
             }
             RowKind::Choice {
@@ -1600,9 +1746,115 @@ pub fn draw(ui: &mut Ui, state: &mut SettingsState, cfg: &Config) -> Option<Sett
                     }
                 }
             }
+            RowKind::Text {
+                label,
+                field,
+                value,
+                placeholder,
+                secret,
+            } => {
+                let editing = state.editing == Some(*field);
+                let field_w = (rect.w * 0.55).min(340.0);
+                let field_rect = Rect::new(
+                    rect.right() - field_w,
+                    rect.center_y() - 13.0,
+                    field_w,
+                    26.0,
+                );
+                let label_shown = ui.canvas.ellipsize(label, 12.5, rect.w - field_w - 12.0);
+                ui.canvas.text_in(
+                    Rect::new(rect.x, rect.y + 3.0, rect.w - field_w - 8.0, 20.0),
+                    &label_shown,
+                    12.5,
+                    theme.text,
+                );
+                ui.canvas.fill_round(field_rect, 5.0, theme.surface_alt);
+                ui.canvas.stroke_round(
+                    field_rect,
+                    5.0,
+                    1.0,
+                    if editing { theme.accent } else { theme.stroke_strong },
+                );
+                let text_rect = field_rect.inset_xy(8.0, 0.0);
+                if editing {
+                    // Show the tail so what is being typed stays visible.
+                    let shown = tail_fit(ui, &state.edit_text, 11.5, text_rect.w - 6.0);
+                    ui.canvas.text_in(text_rect, &shown, 11.5, theme.text);
+                    let caret_x = (text_rect.x + ui.canvas.text_width(&shown, 11.5) + 1.0)
+                        .min(text_rect.right() - 1.0);
+                    ui.canvas.line(
+                        caret_x,
+                        text_rect.center_y() - 7.0,
+                        caret_x,
+                        text_rect.center_y() + 7.0,
+                        1.3,
+                        theme.accent,
+                    );
+                } else if value.is_empty() {
+                    ui.canvas
+                        .text_in(text_rect, placeholder, 11.5, theme.text_disabled);
+                } else if *secret {
+                    // Masked: bullets plus the last four characters only.
+                    let masked = format!("••••{}", tail(value, 4));
+                    ui.canvas.text_in(text_rect, &masked, 11.5, theme.text_secondary);
+                } else {
+                    let shown = tail_fit(ui, value, 11.5, text_rect.w);
+                    ui.canvas.text_in(text_rect, &shown, 11.5, theme.text_secondary);
+                }
+                let field_id = id ^ 0xB2;
+                ui.hit(field_id, field_rect, Cursor::Text);
+                if ui.is_clicked(field_id) && !editing {
+                    state.editing = Some(*field);
+                    state.edit_text = value.clone();
+                }
+            }
+        }
+        // Clamp this row's hit regions to the list so a partial bottom row
+        // cannot be clicked through the area below the list.
+        for hit in &mut ui.hits[hits_before..] {
+            let top = hit.rect.y.max(list.y);
+            let bottom = hit.rect.bottom().min(list.bottom());
+            hit.rect.y = top;
+            hit.rect.h = (bottom - top).max(0.0);
         }
     }
 
     widgets::scrollbar(ui, list, state.scroll, visible, rows.len() as u32);
     event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(keysym: u32, text: Option<char>) -> vetro_core::KeyPress {
+        vetro_core::KeyPress {
+            keysym,
+            text,
+            pressed: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn editing_api_key_commits_on_enter_and_cancels_on_escape() {
+        let mut state = SettingsState::new(SettingsPage::Assistant, Lang::En);
+        state.editing = Some(EditField::AssistantKey);
+        state.edit_text = "sk-old".to_string();
+        assert!(state.is_editing());
+        handle_key(&mut state, key(0x78, Some('x')));
+        match handle_key(&mut state, key(vetro_core::keys::sym::RETURN, None)) {
+            Some(SettingsEvent::Change(SettingChange::AssistantKey(value))) => {
+                assert_eq!(value, "sk-oldx");
+            }
+            _ => panic!("expected AssistantKey change"),
+        }
+        assert!(!state.is_editing());
+
+        state.editing = Some(EditField::WallpaperDirectory);
+        state.edit_text = "/tmp/walls".to_string();
+        assert!(handle_key(&mut state, key(vetro_core::keys::sym::ESCAPE, None)).is_none());
+        assert!(!state.is_editing());
+        assert!(state.edit_text.is_empty());
+    }
 }

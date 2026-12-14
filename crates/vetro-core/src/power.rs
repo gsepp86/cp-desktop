@@ -45,6 +45,9 @@ pub struct PowerManager {
     settings: PowerSettings,
     rung: Rung,
     inhibited: bool,
+    /// A restore owed to the display after a settings change reset the rung
+    /// while the screen was dimmed/off; emitted by the next `update`.
+    pending_restore: Option<PowerAction>,
 }
 
 impl PowerManager {
@@ -53,6 +56,7 @@ impl PowerManager {
             settings,
             rung: Rung::Awake,
             inhibited: false,
+            pending_restore: None,
         }
     }
 
@@ -62,8 +66,13 @@ impl PowerManager {
 
     pub fn set_settings(&mut self, settings: PowerSettings) {
         self.settings = settings;
-        // A changed ladder may put us above the new thresholds; the next
-        // `update` call sorts it out.
+        // Resetting the rung must not leave the display dimmed/off forever:
+        // queue the matching restore for the next `update`.
+        self.pending_restore = match self.rung {
+            Rung::Dimmed => Some(PowerAction::Undim),
+            Rung::ScreenOff => Some(PowerAction::ScreenOn),
+            _ => self.pending_restore,
+        };
         self.rung = Rung::Awake;
     }
 
@@ -77,33 +86,41 @@ impl PowerManager {
     }
 
     pub fn update(&mut self, idle: Duration) -> PowerAction {
-        if !self.settings.enabled {
-            if self.rung != Rung::Awake {
-                self.rung = Rung::Awake;
-                return PowerAction::Undim;
-            }
-            return PowerAction::None;
+        if let Some(restore) = self.pending_restore.take() {
+            return restore;
         }
-        if self.inhibited {
-            if self.rung == Rung::Dimmed || self.rung == Rung::ScreenOff {
-                self.rung = Rung::Awake;
-                return PowerAction::Undim;
-            }
-            return PowerAction::None;
+        if !self.settings.enabled || self.inhibited {
+            let previous = self.rung;
+            self.rung = Rung::Awake;
+            return match previous {
+                Rung::Dimmed => PowerAction::Undim,
+                Rung::ScreenOff => PowerAction::ScreenOn,
+                // Locked/Suspended while inhibited: the ladder is reset so
+                // it can run again instead of sticking above the thresholds.
+                _ => PowerAction::None,
+            };
         }
         let idle_secs = idle.as_secs();
         let reached = ladder_position(&self.settings, idle_secs);
-        if reached <= self.rung {
-            // Idle dropped back to the top of the ladder.
-            if self.rung != Rung::Awake && idle_secs < self.settings.dim_after_secs {
-                let previous = self.rung;
-                self.rung = Rung::Awake;
-                return if matches!(previous, Rung::Dimmed | Rung::ScreenOff) {
-                    PowerAction::Undim
-                } else {
-                    PowerAction::None
-                };
-            }
+        if reached < self.rung {
+            // Idle dropped: walk back down to where it belongs. This works
+            // even when dimming is disabled (dim_after_secs == 0) but
+            // screen-off is on, because it compares rungs, not thresholds.
+            let previous = self.rung;
+            self.rung = reached;
+            return match (previous, reached) {
+                (Rung::ScreenOff, Rung::Dimmed) => PowerAction::ScreenOn,
+                (Rung::Dimmed, _) | (Rung::ScreenOff, _) => {
+                    if previous == Rung::ScreenOff {
+                        PowerAction::ScreenOn
+                    } else {
+                        PowerAction::Undim
+                    }
+                }
+                _ => PowerAction::None,
+            };
+        }
+        if reached == self.rung {
             return PowerAction::None;
         }
         self.rung = reached;
@@ -190,7 +207,10 @@ mod tests {
     fn waking_up_clears_the_overlay() {
         let mut manager = PowerManager::new(settings());
         manager.update(Duration::from_secs(21));
-        assert_eq!(manager.update(Duration::from_secs(0)), PowerAction::Undim);
+        assert_eq!(
+            manager.update(Duration::from_secs(0)),
+            PowerAction::ScreenOn
+        );
     }
 
     #[test]
@@ -214,5 +234,39 @@ mod tests {
             Some(Duration::from_secs(6))
         );
         assert_eq!(manager.time_to_next_rung(Duration::from_secs(99)), None);
+    }
+
+    #[test]
+    fn settings_change_while_dimmed_restores() {
+        let mut manager = PowerManager::new(settings());
+        assert_eq!(manager.update(Duration::from_secs(11)), PowerAction::Dim);
+        manager.set_settings(settings());
+        assert_eq!(manager.update(Duration::from_secs(11)), PowerAction::Undim);
+    }
+
+    #[test]
+    fn wake_works_when_dim_is_disabled() {
+        let mut cfg = settings();
+        cfg.dim_after_secs = 0;
+        let mut manager = PowerManager::new(cfg);
+        assert_eq!(
+            manager.update(Duration::from_secs(25)),
+            PowerAction::ScreenOff
+        );
+        assert_eq!(
+            manager.update(Duration::from_secs(0)),
+            PowerAction::ScreenOn
+        );
+    }
+
+    #[test]
+    fn inhibition_while_locked_does_not_stick() {
+        let mut manager = PowerManager::new(settings());
+        assert_eq!(manager.update(Duration::from_secs(31)), PowerAction::Lock);
+        manager.set_inhibited(true);
+        assert_eq!(manager.update(Duration::from_secs(31)), PowerAction::None);
+        manager.set_inhibited(false);
+        // Ladder runs again from the top instead of being stuck at Locked.
+        assert_eq!(manager.update(Duration::from_secs(31)), PowerAction::Lock);
     }
 }

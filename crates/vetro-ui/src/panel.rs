@@ -25,7 +25,8 @@ pub enum PanelAction {
     ToggleCalendar,
     Activate(u64),
     Close(u64),
-    NewInstance,
+    /// Launch a new instance of the pinned app at this index.
+    NewInstance(usize),
     ShowDesktop,
     TaskView,
     Tray,
@@ -103,8 +104,16 @@ pub struct PanelLayout {
 
 pub fn layout(width: f32, height: f32, state: &PanelState, _cfg: &Config) -> PanelLayout {
     let panel = Rect::new(0.0, 0.0, width, height);
-    let button = 40.0_f32.min(height - 6.0);
+    let button = 40.0_f32.min(height - 6.0).max(1.0);
     let gap = 4.0;
+
+    // The tray/clock block is anchored to the trailing edge; the centred
+    // cluster must live in the space before it, never underneath it.
+    let show_desktop = Rect::new(width - 6.0, 0.0, 6.0, height);
+    let clock = Rect::new(width - 12.0 - 92.0, 0.0, 92.0, height);
+    // Assistant + network + volume + battery, ending where the clock starts.
+    let tray = Rect::new(clock.x - 110.0, 0.0, 110.0, height);
+    let tray_width = tray.w + clock.w + 12.0;
 
     let task_count = state.tasks.len();
     let pinned_count = state.pinned.len();
@@ -113,39 +122,80 @@ pub fn layout(width: f32, height: f32, state: &PanelState, _cfg: &Config) -> Pan
     } else {
         0
     };
+    let workspace_step = 14.0 + 4.0;
     let cluster_width = button
         + gap
-        + workspace_count as f32 * (14.0 + 4.0)
+        + if workspace_count > 0 {
+            workspace_count as f32 * workspace_step + gap
+        } else {
+            0.0
+        }
         + (pinned_count + task_count) as f32 * (button + gap);
-
-    let tray_width = 24.0 + 24.0 + 34.0 + 24.0 + 96.0;
-    let cluster_x = ((width - cluster_width + tray_width) / 2.0).max(8.0);
+    // Centre in the space left of the tray/clock block (hence the minus),
+    // shifting left rather than sliding under the tray when the strip is
+    // wide, and never closer than 8px to the leading edge.
+    let centred = (width - cluster_width - tray_width) / 2.0;
+    let max_x = (tray.x - 8.0 - cluster_width).max(8.0);
+    let cluster_x = centred.max(8.0).min(max_x);
     let y = (height - button) / 2.0;
+    // Everything in the cluster has to fit before the tray.
+    let available = (tray.x - 8.0 - cluster_x).max(0.0);
 
     let start = Rect::new(cluster_x, y, button, button);
     let mut x = start.right() + gap;
+    let mut remaining = available - (button + gap);
+
+    // Workspaces are kept, but shrink (then truncate) if even they do not
+    // fit before the tray on a very narrow panel.
     let mut workspace_rects = Vec::with_capacity(workspace_count);
-    for _ in 0..workspace_count {
-        workspace_rects.push(Rect::new(x, y + 4.0, 14.0, button - 8.0));
-        x += 14.0 + 4.0;
-    }
     if workspace_count > 0 {
-        x += gap;
+        let wanted = workspace_count as f32 * workspace_step;
+        let budget = (remaining - gap).max(0.0);
+        let (shown, step) = if wanted <= budget {
+            (workspace_count, workspace_step)
+        } else {
+            // Squeeze the dashes first; only drop some if even a minimal
+            // dash per desktop cannot fit.
+            let min_step = 6.0;
+            let shown = ((budget / min_step).floor() as usize).min(workspace_count);
+            let step = if shown > 0 {
+                (budget / shown as f32).min(workspace_step)
+            } else {
+                workspace_step
+            };
+            (shown, step)
+        };
+        let dash_w = (step - 4.0).clamp(2.0, 14.0).min(step.max(0.0));
+        for _ in 0..shown {
+            workspace_rects.push(Rect::new(x, y + 4.0, dash_w, (button - 8.0).max(1.0)));
+            x += step;
+        }
+        if shown > 0 {
+            x += gap;
+            remaining -= shown as f32 * step + gap;
+        }
     }
-    let mut pinned_rects = Vec::with_capacity(pinned_count);
-    for _ in 0..pinned_count {
+
+    // How many icon buttons fit in what is left. Tasks are truncated first,
+    // then pinned launchers, so pinned apps survive longest.
+    let icon_capacity = if remaining < button {
+        0
+    } else {
+        1 + ((remaining - button) / (button + gap)).floor() as usize
+    };
+    let pinned_shown = pinned_count.min(icon_capacity);
+    let task_shown = task_count.min(icon_capacity - pinned_shown);
+
+    let mut pinned_rects = Vec::with_capacity(pinned_shown);
+    for _ in 0..pinned_shown {
         pinned_rects.push(Rect::new(x, y, button, button));
         x += button + gap;
     }
-    let mut task_rects = Vec::with_capacity(task_count);
-    for _ in 0..task_count {
+    let mut task_rects = Vec::with_capacity(task_shown);
+    for _ in 0..task_shown {
         task_rects.push(Rect::new(x, y, button, button));
         x += button + gap;
     }
-
-    let show_desktop = Rect::new(width - 6.0, 0.0, 6.0, height);
-    let clock = Rect::new(width - 12.0 - 92.0, 0.0, 92.0, height);
-    let tray = Rect::new(clock.x - 110.0, 0.0, 100.0, height);
 
     PanelLayout {
         panel,
@@ -246,7 +296,7 @@ pub fn draw(ui: &mut Ui, state: &PanelState, cfg: &Config) -> Option<PanelAction
         let id = hit_id(100 + index as u64);
         draw_task_button(ui, id, *rect, task, false, false, cfg);
         if ui.is_clicked(id) {
-            action = Some(PanelAction::NewInstance);
+            action = Some(PanelAction::NewInstance(index));
         }
     }
 
@@ -294,16 +344,34 @@ pub fn draw(ui: &mut Ui, state: &PanelState, cfg: &Config) -> Option<PanelAction
     if cfg.panel.show_network {
         let icon = if state.wiring { Icon::Monitor } else if state.network { Icon::Wifi } else { Icon::WifiOff };
         let box_ = Rect::new(tray_x, layout.tray.y, 24.0, height);
+        let id = hit_id(7);
+        if ui.is_hovered(id) {
+            ui.canvas
+                .fill_round(box_.inset_xy(-1.0, 6.0), theme.radius, theme.surface_hover);
+        }
         if let Some(square) = box_.square_centered(16.0) {
             icons::draw(&mut ui.canvas, icon, square, theme.text);
+        }
+        ui.hit(id, box_, Cursor::Pointer);
+        if ui.is_clicked(id) {
+            action = Some(PanelAction::Tray);
         }
         tray_x += 26.0;
     }
     if cfg.panel.show_volume {
         let box_ = Rect::new(tray_x, layout.tray.y, 24.0, height);
         let icon = if state.muted { Icon::VolumeMute } else { Icon::Volume };
+        let id = hit_id(8);
+        if ui.is_hovered(id) {
+            ui.canvas
+                .fill_round(box_.inset_xy(-1.0, 6.0), theme.radius, theme.surface_hover);
+        }
         if let Some(square) = box_.square_centered(16.0) {
             icons::draw(&mut ui.canvas, icon, square, theme.text);
+        }
+        ui.hit(id, box_, Cursor::Pointer);
+        if ui.is_clicked(id) {
+            action = Some(PanelAction::Tray);
         }
         tray_x += 26.0;
     }
@@ -315,8 +383,20 @@ pub fn draw(ui: &mut Ui, state: &PanelState, cfg: &Config) -> Option<PanelAction
             } else {
                 Icon::Battery(level)
             };
+            let id = hit_id(9);
+            if ui.is_hovered(id) {
+                ui.canvas.fill_round(
+                    box_.inset_xy(-1.0, 6.0),
+                    theme.radius,
+                    theme.surface_hover,
+                );
+            }
             if let Some(square) = box_.square_centered(18.0) {
                 icons::draw(&mut ui.canvas, icon, square, theme.text);
+            }
+            ui.hit(id, box_, Cursor::Pointer);
+            if ui.is_clicked(id) {
+                action = Some(PanelAction::Tray);
             }
         }
     }
@@ -433,8 +513,11 @@ pub fn plan_previews(
         .max(120.0);
     let padding = 8.0;
     let gap = 6.0;
-    // Up to four cards side by side, centred over the hovered button.
+    // Up to four cards side by side, centred over the hovered button,
+    // starting at the hovered task and shifting left near the end of the
+    // list so the hovered card is always among them.
     let count = state.tasks.len().min(4);
+    let first = index.min(state.tasks.len() - count);
     let width = count as f32 * (card_width + gap) - gap + padding * 2.0;
     let height = card_height + padding * 2.0 + 18.0;
     let x = (anchor.center_x() - width / 2.0).clamp(4.0, (panel_width - width - 4.0).max(4.0));
@@ -443,7 +526,7 @@ pub fn plan_previews(
     for slot in 0..count {
         let card_x = padding + slot as f32 * (card_width + gap);
         cards.push((
-            state.tasks[slot].window,
+            state.tasks[first + slot].window,
             Rect::new(card_x, padding, card_width, card_height + 18.0),
         ));
     }
@@ -476,13 +559,20 @@ pub fn draw_previews(
 
     let mut action = None;
     for (index, (window, card)) in plan.cards.iter().enumerate() {
-        let Some(task) = state.tasks.get(index) else {
+        // Cards may start part-way through the task list, so look the task
+        // up by window id rather than by card position.
+        let Some(task) = state.tasks.iter().find(|task| task.window == *window) else {
             continue;
         };
         let card = card.inset(2.0);
         let id = hit_id(500 + index as u64);
+        let close_id = hit_id(600 + index as u64);
+        // Register the card first and the close button after it: hit
+        // testing scans newest-first, so the close button wins where the
+        // two overlap.
+        ui.hit(id, card, Cursor::Pointer);
         let active = state.active_window == Some(*window);
-        if active || ui.is_hovered(id) {
+        if active || ui.is_hovered(id) || ui.is_hovered(close_id) {
             ui.canvas
                 .fill_round(card.inset(-2.0), theme.radius, theme.surface_hover.fade(0.6));
         }
@@ -490,7 +580,6 @@ pub fn draw_previews(
         let title = ui.canvas.ellipsize(&task.title, 12.0, card.w - 34.0);
         ui.canvas.text_in(title_bar, &title, 12.0, theme.text);
 
-        let close_id = hit_id(600 + index as u64);
         let close_rect = Rect::new(card.right() - 22.0, card.y + 3.0, 20.0, 20.0);
         if ui.is_hovered(close_id) {
             ui.canvas
@@ -500,9 +589,6 @@ pub fn draw_previews(
             icons::draw(&mut ui.canvas, Icon::Close, box_, theme.text_secondary);
         }
         ui.hit(close_id, close_rect, Cursor::Pointer);
-        if ui.is_clicked(close_id) {
-            action = Some(PanelAction::Close(*window));
-        }
 
         let preview = Rect::new(
             card.x,
@@ -531,9 +617,12 @@ pub fn draw_previews(
             }
         }
 
-        ui.hit(id, card, Cursor::Pointer);
         if ui.is_clicked(id) {
             action = Some(PanelAction::Activate(*window));
+        }
+        // Checked last so Close can never be overridden by Activate.
+        if ui.is_clicked(close_id) {
+            action = Some(PanelAction::Close(*window));
         }
     }
     action
@@ -557,4 +646,71 @@ pub fn letter_tile(ui: &mut Ui, rect: Rect, letter: char) {
     ui.canvas.fill_round(rect, 6.0, theme.accent.fade(0.85));
     let text = letter.to_uppercase().to_string();
     ui.canvas.text_centered(rect, &text, rect.h * 0.5, theme.on_accent);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(window: u64) -> TaskItem {
+        TaskItem {
+            window,
+            title: format!("window {window}"),
+            app_id: String::new(),
+            icon: None,
+            glyph: Icon::Grid,
+        }
+    }
+
+    #[test]
+    fn layout_never_places_icons_under_the_tray() {
+        let cfg = Config::default();
+        let mut state = PanelState {
+            pinned: (0..10).map(task).collect(),
+            tasks: (100..130).map(task).collect(),
+            ..PanelState::default()
+        };
+        for width in [1920.0, 1024.0, 800.0, 480.0, 360.0] {
+            let layout = layout(width, 48.0, &state, &cfg);
+            assert!(layout.start.x >= 8.0, "width {width}");
+            for rect in layout
+                .workspace_rects
+                .iter()
+                .chain(&layout.pinned_rects)
+                .chain(&layout.task_rects)
+            {
+                assert!(
+                    rect.right() <= layout.tray.x - 8.0 + 0.01,
+                    "width {width}: {rect:?} under tray {:?}",
+                    layout.tray
+                );
+                assert!(rect.x >= 0.0 && rect.right() <= width);
+            }
+        }
+        // Tasks are truncated before pinned launchers.
+        state.pinned = (0..3).map(task).collect();
+        state.tasks = (100..130).map(task).collect();
+        let layout = layout(800.0, 48.0, &state, &cfg);
+        assert_eq!(layout.pinned_rects.len(), 3);
+        assert!(layout.task_rects.len() < 30);
+    }
+
+    #[test]
+    fn previews_start_at_the_hovered_task() {
+        let cfg = Config::default();
+        let mut state = PanelState {
+            tasks: (1..=8).map(task).collect(),
+            ..PanelState::default()
+        };
+        state.hover_window = Some(6);
+        let plan = plan_previews(1920.0, 48.0, &state, &cfg).expect("plan");
+        let windows: Vec<u64> = plan.cards.iter().map(|(window, _)| *window).collect();
+        // Hovered is 6th of 8: shift left so four cards end at the last task.
+        assert_eq!(windows, vec![5, 6, 7, 8]);
+
+        state.hover_window = Some(2);
+        let plan = plan_previews(1920.0, 48.0, &state, &cfg).expect("plan");
+        let windows: Vec<u64> = plan.cards.iter().map(|(window, _)| *window).collect();
+        assert_eq!(windows, vec![2, 3, 4, 5]);
+    }
 }

@@ -1,8 +1,8 @@
-//! `vetro-powerd` — the power ladder without a panel.
+//! `cpdesktop-powerd` — the power ladder without a panel.
 //!
 //! Useful when the panel is not running (a tiling session that starts it on
 //! demand) or when the compositor only offers idle information to a dedicated
-//! client. It starts `vetro-screensaver` for dim/blank and runs `loginctl
+//! client. It starts `cpdesktop-screensaver` for dim/blank and runs `loginctl
 //! lock-session` and `systemctl suspend` at the configured thresholds.
 //!
 //! On Wayland this needs `ext-idle-notify-v1`, which this backend does not bind
@@ -10,26 +10,26 @@
 
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
-use vetro_core::config::{Config, PowerSettings};
+use vetro_core::config::Config;
 use vetro_core::power::{PowerAction, PowerManager};
-use vetro_shell::platform::{self, Platform};
+use vetro_shell::platform::{self};
 
 fn main() {
     let (config, warnings) = Config::load();
     for warning in warnings {
-        eprintln!("vetro-powerd: {warning}");
+        eprintln!("cpdesktop-powerd: {warning}");
     }
     if !config.power.enabled {
-        eprintln!("vetro-powerd: power saving is disabled in config.toml");
+        eprintln!("cpdesktop-powerd: power saving is disabled in config.toml");
         return;
     }
-    if let Err(err) = run(config.power) {
-        eprintln!("vetro-powerd: {err}");
+    if let Err(err) = run() {
+        eprintln!("cpdesktop-powerd: {err}");
         std::process::exit(1);
     }
 }
 
-fn run(settings: PowerSettings) -> Result<(), String> {
+fn run() -> Result<(), String> {
     let mut platform = platform::connect()?;
     if platform.idle().is_none() {
         return Err(format!(
@@ -38,13 +38,26 @@ fn run(settings: PowerSettings) -> Result<(), String> {
             platform.name()
         ));
     }
-    let mut manager = PowerManager::new(settings);
+    let mut manager = PowerManager::new(Config::load().0.power);
     let mut saver: Option<Child> = None;
     let mut last = Instant::now();
-    eprintln!("vetro-powerd: watching idle time on {}", platform.name());
+    eprintln!("cpdesktop-powerd: watching idle time on {}", platform.name());
 
+    let mut last_reload = Instant::now();
     loop {
-        let idle = platform.idle().unwrap_or_default();
+        // Pick up threshold changes without a restart.
+        if last_reload.elapsed() > Duration::from_secs(5) {
+            last_reload = Instant::now();
+            manager.set_settings(Config::load().0.power);
+        }
+        let Some(idle) = platform.idle() else {
+            eprintln!("cpdesktop-powerd: idle time no longer available; exiting");
+            if let Some(child) = saver.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return Ok(());
+        };
         match manager.update(idle) {
             PowerAction::Dim => spawn_saver(&mut saver, "dim"),
             PowerAction::ScreenOff => spawn_saver(&mut saver, "blank"),
@@ -75,14 +88,19 @@ fn run(settings: PowerSettings) -> Result<(), String> {
 }
 
 fn spawn_saver(saver: &mut Option<Child>, mode: &str) {
+    if let Some(child) = saver.as_mut() {
+        if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+            *saver = None;
+        }
+    }
     if saver.is_some() {
         return;
     }
-    match Command::new("vetro-screensaver")
+    match Command::new("cpdesktop-screensaver")
         .args(["--once", mode])
         .spawn()
     {
         Ok(child) => *saver = Some(child),
-        Err(err) => eprintln!("vetro-powerd: cannot start vetro-screensaver: {err}"),
+        Err(err) => eprintln!("cpdesktop-powerd: cannot start cpdesktop-screensaver: {err}"),
     }
 }

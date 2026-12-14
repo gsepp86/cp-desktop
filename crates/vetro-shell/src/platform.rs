@@ -40,9 +40,15 @@ pub struct SurfaceSpec {
     pub width: f32,
     pub height: f32,
     pub anchor: Anchor,
+    /// Distance from the anchored edge (bottom, or top for a top panel).
     pub margin_bottom: f32,
     /// Horizontal offset of the popup's centre from the screen's centre.
     pub offset_x: f32,
+    /// Absolute left margin in logical pixels, used by the Wayland backend
+    /// when `offset_x` is non-zero (it cannot centre an offset popup itself).
+    pub margin_left: f32,
+    /// Whether the surface needs keyboard focus (flyouts with a text field).
+    pub keyboard: bool,
     /// Space reserved in the panel's exclusive zone.
     pub exclusive: f32,
 }
@@ -57,19 +63,36 @@ impl SurfaceSpec {
             anchor,
             margin_bottom: 0.0,
             offset_x: 0.0,
+            margin_left: 0.0,
+            keyboard: true,
             exclusive,
         }
     }
 
     pub fn flyout(width: f32, height: f32, margin_bottom: f32, offset_x: f32) -> SurfaceSpec {
+        SurfaceSpec::flyout_at(width, height, margin_bottom, offset_x, Anchor::Bottom)
+    }
+
+    /// A flyout attached to the panel edge: `anchor` is Bottom for a bottom
+    /// panel, Top for a top panel, and `margin_bottom` is the distance from
+    /// that edge.
+    pub fn flyout_at(
+        width: f32,
+        height: f32,
+        margin: f32,
+        offset_x: f32,
+        anchor: Anchor,
+    ) -> SurfaceSpec {
         SurfaceSpec {
             kind: SurfaceKind::Flyout,
             title: "Vetro".into(),
             width,
             height,
-            anchor: Anchor::Bottom,
-            margin_bottom,
+            anchor,
+            margin_bottom: margin,
             offset_x,
+            margin_left: 0.0,
+            keyboard: true,
             exclusive: 0.0,
         }
     }
@@ -83,6 +106,8 @@ impl SurfaceSpec {
             anchor: Anchor::Center,
             margin_bottom: 0.0,
             offset_x: 0.0,
+            margin_left: 0.0,
+            keyboard: true,
             exclusive: 0.0,
         }
     }
@@ -96,6 +121,8 @@ impl SurfaceSpec {
             anchor: Anchor::Center,
             margin_bottom: 0.0,
             offset_x: 0.0,
+            margin_left: 0.0,
+            keyboard: true,
             exclusive: 0.0,
         }
     }

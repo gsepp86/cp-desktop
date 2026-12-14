@@ -12,16 +12,24 @@ use std::path::PathBuf;
 pub enum Command {
     Ping,
     /// Open (or focus) a desktop entry by id, e.g. `firefox.desktop`.
-    OpenApp { id: String },
+    OpenApp {
+        id: String,
+    },
     ToggleStart,
     CloseStart,
     ToggleCalendar,
-    OpenSettings { page: String },
+    OpenSettings {
+        page: String,
+    },
     OpenCalendar,
     ShowDesktop,
     TaskView,
-    SwitchApp { forward: bool },
-    SwitchWorkspace { forward: bool },
+    SwitchApp {
+        forward: bool,
+    },
+    SwitchWorkspace {
+        forward: bool,
+    },
     Lock,
     StartScreensaver,
     StopScreensaver,
@@ -34,7 +42,9 @@ pub enum Command {
     /// Ask the shell how it is doing; the reply is an `Event::Status`.
     Status,
     /// Apply a setting and persist it.
-    Apply { change: SettingChange },
+    Apply {
+        change: SettingChange,
+    },
     /// Re-read `config.toml` from disk.
     Reload,
     /// Re-read the application catalog after an install or a removal.
@@ -58,7 +68,9 @@ pub enum Event {
         title: String,
         when: String,
     },
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 /// Every user-visible setting. Kept as one flat enum so the settings window
@@ -111,6 +123,7 @@ pub enum SettingChange {
     WallpaperShuffle(bool),
     PanelHeight(f32),
     PanelLabels(bool),
+    PanelReserveSpace(bool),
     Clock24h(bool),
     ClockSeconds(bool),
     Thumbnails(bool),
@@ -138,49 +151,99 @@ pub enum SettingChange {
     CalendarSound(bool),
 }
 
-/// Where the daemons listen. `$XDG_RUNTIME_DIR` when set, else `/tmp` with the
-/// uid appended so two users on one box never collide.
+/// Where the daemons listen. `$XDG_RUNTIME_DIR/cpdesktop/ipc.sock` when the
+/// runtime dir is absolute (the spec requires it); otherwise a per-user
+/// directory under `$HOME`. Never a predictable world-visible `/tmp` path
+/// another local user could squat, and never a relative path.
 pub fn socket_path() -> PathBuf {
-    let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("cpdesktop"),
-        None => PathBuf::from(format!("/tmp/cpdesktop-{}", uid())),
-    };
-    dir.join("ipc.sock")
+    socket_path_from(
+        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
 }
 
-fn uid() -> u32 {
-    // Avoid pulling in libc here: read it from /proc, fall back to 0.
-    std::fs::read_to_string("/proc/self/loginuid")
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok())
-        .unwrap_or(0)
+fn socket_path_from(runtime_dir: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = runtime_dir.filter(|dir| dir.is_absolute()) {
+        return dir.join("cpdesktop").join("ipc.sock");
+    }
+    if let Some(home) = home.filter(|home| home.is_absolute()) {
+        return home.join(".local/run/cpdesktop/ipc.sock");
+    }
+    // No usable runtime dir and no home: a path that cannot be squatted
+    // because it does not exist; send() will report the error instead of
+    // talking to a stranger's socket in /tmp.
+    PathBuf::from("/nonexistent/cpdesktop/ipc.sock")
+}
+
+const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const MAX_REPLY_BYTES: u64 = 64 * 1024;
+
+fn connect() -> Result<std::os::unix::net::UnixStream, String> {
+    let path = socket_path();
+    let stream = std::os::unix::net::UnixStream::connect(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    Ok(stream)
 }
 
 /// Send one command to the running shell and wait for its reply.
 pub fn send(command: &Command) -> Result<Event, String> {
-    use std::io::{BufRead, BufReader, Write};
-    let path = socket_path();
-    let mut stream = std::os::unix::net::UnixStream::connect(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut stream = connect()?;
     let line = serde_json::to_string(command).map_err(|e| e.to_string())?;
     stream
         .write_all(format!("{line}\n").as_bytes())
         .map_err(|e| e.to_string())?;
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream.take(MAX_REPLY_BYTES));
     let mut buf = String::new();
-    reader
-        .read_line(&mut buf)
-        .map_err(|e| e.to_string())?;
+    reader.read_line(&mut buf).map_err(|e| e.to_string())?;
+    if buf.len() as u64 >= MAX_REPLY_BYTES && !buf.ends_with('\n') {
+        return Err("reply too large".to_string());
+    }
     serde_json::from_str(buf.trim()).map_err(|e| format!("bad reply: {e}"))
 }
 
 /// Fire-and-forget variant for the launcher paths (`vetro-open ...`).
 pub fn send_detached(command: Command) {
-    let path = socket_path();
-    if let Ok(mut stream) = std::os::unix::net::UnixStream::connect(&path) {
+    if let Ok(mut stream) = connect() {
         if let Ok(line) = serde_json::to_string(&command) {
             use std::io::Write;
             let _ = stream.write_all(format!("{line}\n").as_bytes());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn socket_path_never_uses_tmp_or_relative_dirs() {
+        assert_eq!(
+            socket_path_from(Some(PathBuf::from("/run/user/1000")), None),
+            PathBuf::from("/run/user/1000/cpdesktop/ipc.sock")
+        );
+        // Relative or empty runtime dir is ignored per the XDG spec.
+        assert_eq!(
+            socket_path_from(
+                Some(PathBuf::from("relative")),
+                Some(PathBuf::from("/home/jos"))
+            ),
+            PathBuf::from("/home/jos/.local/run/cpdesktop/ipc.sock")
+        );
+        assert_eq!(
+            socket_path_from(Some(PathBuf::from("")), Some(PathBuf::from("/home/jos"))),
+            PathBuf::from("/home/jos/.local/run/cpdesktop/ipc.sock")
+        );
+        let nowhere = socket_path_from(None, None);
+        assert!(!nowhere.starts_with("/tmp"));
+        assert!(nowhere.is_absolute());
+    }
+
+    #[test]
+    fn reserve_space_change_serializes_kebab_case() {
+        let json = serde_json::to_string(&SettingChange::PanelReserveSpace(true)).unwrap();
+        assert!(json.contains("panel-reserve-space"), "{json}");
     }
 }

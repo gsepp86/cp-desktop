@@ -99,6 +99,20 @@ pub fn size(style: StartMenuStyle) -> (f32, f32) {
     }
 }
 
+/// [`size`] clamped to the space actually available, so the flyout never
+/// asks for more than the screen (minus whatever margin the caller keeps).
+pub fn size_clamped(style: StartMenuStyle, max_w: f32, max_h: f32) -> (f32, f32) {
+    let (width, height) = size(style);
+    (width.min(max_w.max(0.0)), height.min(max_h.max(0.0)))
+}
+
+/// Longest search query kept, in characters; longer input is truncated.
+pub const MAX_QUERY_CHARS: usize = 128;
+
+fn cap_query(query: &str) -> String {
+    query.chars().take(MAX_QUERY_CHARS).collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Header(Section),
@@ -183,6 +197,8 @@ pub fn scroll(state: &mut StartMenuState, style: StartMenuStyle, delta: i32) {
         let pages = page_count(state, style);
         let next = state.page as i32 + delta.signum();
         state.page = next.clamp(0, pages.saturating_sub(1) as i32) as usize;
+        let total = rows(state, style).len();
+        sync_launchpad_selection(state, total);
         return;
     }
     let max = max_scroll(state, style);
@@ -193,6 +209,9 @@ pub fn scroll(state: &mut StartMenuState, style: StartMenuStyle, delta: i32) {
 /// Recompute the search results and the grouping after the catalog or the query
 /// changed.
 pub fn refresh(state: &mut StartMenuState, apps: &[AppEntry]) {
+    if state.query.chars().count() > MAX_QUERY_CHARS {
+        state.query = cap_query(&state.query.clone());
+    }
     state.categories = vetro_core::apps::categorize(apps);
     state.results = vetro_core::apps::search(apps, &state.query);
     state.view = if state.query.trim().is_empty() {
@@ -205,7 +224,7 @@ pub fn refresh(state: &mut StartMenuState, apps: &[AppEntry]) {
 }
 
 pub fn set_query(state: &mut StartMenuState, apps: &[AppEntry], query: String) {
-    state.query = query;
+    state.query = cap_query(&query);
     refresh(state, apps);
 }
 
@@ -312,7 +331,7 @@ pub fn handle_key(
         _ => {
             if style == StartMenuStyle::Windows {
                 if let Some(c) = key.text {
-                    if !key.ctrl {
+                    if !key.ctrl && state.query.chars().count() < MAX_QUERY_CHARS {
                         let mut query = state.query.clone();
                         query.push(c);
                         set_query(state, apps, query);
@@ -331,6 +350,10 @@ pub fn draw(
     icons: &mut AppIcons,
     style: StartMenuStyle,
 ) -> Option<StartAction> {
+    // Modal: clicks on the flyout background must not fall through to
+    // whatever was drawn (and hit-registered) before it. Controls drawn
+    // by the style handlers register after this and still win.
+    ui.block(ui.canvas.bounds());
     match style {
         StartMenuStyle::Windows => draw_windows(ui, state, apps, icons),
         StartMenuStyle::Whisker => draw_whisker(ui, state, apps, icons),
@@ -360,10 +383,15 @@ fn handle_launchpad_key(
             }
             None
         }
-        sym::RETURN | sym::KP_ENTER => list.get(state.selected).and_then(|row| match row {
-            Row::App(index) => Some(StartAction::Launch(*index)),
-            Row::Header(_) => None,
-        }),
+        sym::RETURN | sym::KP_ENTER => {
+            // Launch the highlighted icon on the page being shown, never a
+            // stale selection left on another page.
+            sync_launchpad_selection(state, list.len());
+            list.get(state.selected).and_then(|row| match row {
+                Row::App(index) => Some(StartAction::Launch(*index)),
+                Row::Header(_) => None,
+            })
+        }
         sym::LEFT => {
             state.selected = state.selected.saturating_sub(1);
             keep_page_visible(state);
@@ -392,10 +420,12 @@ fn handle_launchpad_key(
         sym::PAGE_DOWN => {
             let pages = page_count(state, StartMenuStyle::Launchpad);
             state.page = (state.page + 1).min(pages - 1);
+            sync_launchpad_selection(state, list.len());
             None
         }
         sym::PAGE_UP => {
             state.page = state.page.saturating_sub(1);
+            sync_launchpad_selection(state, list.len());
             None
         }
         sym::BACKSPACE => {
@@ -407,7 +437,7 @@ fn handle_launchpad_key(
         }
         _ => {
             if let Some(c) = key.text {
-                if !key.ctrl && !key.alt {
+                if !key.ctrl && !key.alt && state.query.chars().count() < MAX_QUERY_CHARS {
                     let mut query = state.query.clone();
                     query.push(c);
                     set_query(state, apps, query);
@@ -423,6 +453,24 @@ fn handle_launchpad_key(
 fn keep_page_visible(state: &mut StartMenuState) {
     let capacity = LAUNCHPAD_COLUMNS * LAUNCHPAD_ROWS;
     state.page = state.selected / capacity;
+}
+
+/// Keep the keyboard selection on the page being shown: after a page
+/// change by dots, wheel or PageUp/PageDown (or a stale selection past
+/// the end of a narrowed list) the highlight moves to the first icon of
+/// the current page, so Enter launches what is highlighted.
+fn sync_launchpad_selection(state: &mut StartMenuState, total: usize) {
+    let capacity = LAUNCHPAD_COLUMNS * LAUNCHPAD_ROWS;
+    let pages = total.div_ceil(capacity).max(1);
+    state.page = state.page.min(pages - 1);
+    if total == 0 {
+        state.selected = 0;
+        return;
+    }
+    let start = state.page * capacity;
+    if state.selected < start || state.selected >= (start + capacity).min(total) {
+        state.selected = start.min(total - 1);
+    }
 }
 
 /// Shared mica background for the flyouts.
@@ -497,7 +545,7 @@ fn draw_launchpad(
 
     let list = rows(state, StartMenuStyle::Launchpad);
     let pages = page_count(state, StartMenuStyle::Launchpad);
-    state.page = state.page.min(pages.saturating_sub(1));
+    sync_launchpad_selection(state, list.len());
     let capacity = columns * LAUNCHPAD_ROWS;
     let start = (state.page * capacity).min(list.len());
 
@@ -525,7 +573,15 @@ fn draw_launchpad(
             tile_size,
         );
         let id = 0x5749_1000 + index as u64;
-        if ui.t(id) > 0.01 || ui.is_pressed(id) {
+        let selected = state.selected == index;
+        if selected {
+            // Keyboard selection: a solid highlight with an accent ring,
+            // distinct from the softer hover wash.
+            ui.canvas
+                .fill_round(tile.inset(-9.0), 18.0, theme.surface_hover);
+            ui.canvas
+                .stroke_round(tile.inset(-9.0), 18.0, 1.5, theme.accent);
+        } else if ui.t(id) > 0.01 || ui.is_pressed(id) {
             ui.canvas
                 .fill_round(tile.inset(-9.0), 18.0, theme.surface_hover.fade(0.5));
         }
@@ -546,6 +602,7 @@ fn draw_launchpad(
             Cursor::Pointer,
         );
         if ui.is_clicked(id) && !state.editing {
+            state.selected = index;
             action = Some(StartAction::Launch(*app_index));
         }
 
@@ -605,6 +662,7 @@ fn draw_launchpad(
         );
         if ui.is_clicked(id) {
             state.page = page;
+            sync_launchpad_selection(state, list.len());
         }
         dot_x += 14.0;
     }
@@ -778,13 +836,35 @@ fn draw_whisker(
         Rect::new(0.0, 0.0, rail_width, body.h),
         theme.surface.fade(0.55),
     );
-    let mut y = 10.0;
     let mut entries: Vec<(Option<Section>, &str)> = vec![(None, tr(lang, "shell.all"))];
     for (section, _) in &state.categories {
         entries.push((Some(*section), section.label()));
     }
-    for (slot, (section, label)) in entries.iter().enumerate() {
-        let rect = Rect::new(6.0, y, rail_width - 12.0, 28.0);
+    // Only as many categories as fit above the favourites strip; the
+    // window follows the selected category so keyboard cycling and
+    // clicks can reach every entry without overflowing the strip.
+    let row_step = 30.0;
+    let visible_categories = (((body.h - 10.0) / row_step).floor() as usize)
+        .min(entries.len());
+    let selected_slot = entries
+        .iter()
+        .position(|(section, _)| *section == state.category)
+        .unwrap_or(0);
+    let first_category = if visible_categories == 0 || selected_slot < visible_categories {
+        0
+    } else {
+        (selected_slot + 1 - visible_categories)
+            .min(entries.len() - visible_categories)
+    };
+    let mut y = 10.0;
+    for (offset, (section, label)) in entries
+        .iter()
+        .skip(first_category)
+        .take(visible_categories)
+        .enumerate()
+    {
+        let slot = first_category + offset;
+        let rect = Rect::new(6.0, y, (rail_width - 12.0).max(1.0), 28.0);
         let id = 0x5748_0000 + slot as u64;
         let selected = state.category == *section;
         let hovered = ui.is_hovered(id);
@@ -802,9 +882,10 @@ fn draw_whisker(
                 theme.accent,
             );
         }
+        let label = ui.canvas.ellipsize(label, 12.0, rect.w - 14.0);
         ui.canvas.text_in(
             Rect::new(rect.x + 10.0, rect.y, rect.w - 14.0, rect.h),
-            label,
+            &label,
             12.0,
             if selected { theme.text } else { theme.text_secondary },
         );
@@ -814,7 +895,16 @@ fn draw_whisker(
             state.scroll_row = 0;
             state.selected = 0;
         }
-        y += 30.0;
+        y += row_step;
+    }
+    if visible_categories > 0 && visible_categories < entries.len() {
+        widgets::scrollbar(
+            ui,
+            Rect::new(0.0, 10.0, rail_width, (body.h - 20.0).max(1.0)),
+            first_category as u32,
+            visible_categories as u32,
+            entries.len() as u32,
+        );
     }
 
     // Right column: the apps of the selected category.
@@ -1172,11 +1262,10 @@ fn draw_rows(
                 let id = 0x5747_1000 + index as u64;
                 let pixmap = icons.get(app.icon.as_deref());
                 let selected = state.selected == index;
-                widgets::list_row(
+                widgets::list_row_with_icon_space(
                     ui,
                     id,
                     rect,
-                    None,
                     &app.name,
                     app.generic_name.as_deref(),
                     selected,
@@ -1197,4 +1286,46 @@ fn draw_rows(
         }
     }
     widgets::scrollbar(ui, body, state.scroll_row, visible as u32, list.len() as u32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_clamped_never_exceeds_the_available_space() {
+        assert_eq!(
+            size_clamped(StartMenuStyle::Windows, 1920.0, 1080.0),
+            size(StartMenuStyle::Windows)
+        );
+        assert_eq!(size_clamped(StartMenuStyle::Launchpad, 800.0, 500.0), (800.0, 500.0));
+        assert_eq!(size_clamped(StartMenuStyle::Whisker, 0.0, -10.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn query_is_capped_by_characters() {
+        let long = "é".repeat(MAX_QUERY_CHARS + 40);
+        assert_eq!(cap_query(&long).chars().count(), MAX_QUERY_CHARS);
+        assert_eq!(cap_query("firefox"), "firefox");
+    }
+
+    #[test]
+    fn launchpad_selection_stays_on_the_current_page() {
+        let capacity = LAUNCHPAD_COLUMNS * LAUNCHPAD_ROWS;
+        let mut state = StartMenuState {
+            page: 1,
+            selected: 0,
+            ..StartMenuState::default()
+        };
+        sync_launchpad_selection(&mut state, capacity * 2 + 3);
+        assert_eq!(state.selected, capacity);
+        // A selection already on the page is left alone.
+        state.selected = capacity + 2;
+        sync_launchpad_selection(&mut state, capacity * 2 + 3);
+        assert_eq!(state.selected, capacity + 2);
+        // Past the end of a narrowed list, page and selection clamp back.
+        state.page = 9;
+        sync_launchpad_selection(&mut state, 5);
+        assert_eq!((state.page, state.selected), (0, 0));
+    }
 }

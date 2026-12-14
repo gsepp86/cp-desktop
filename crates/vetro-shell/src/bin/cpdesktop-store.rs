@@ -8,7 +8,7 @@ use std::time::Instant;
 use vetro_core::config::Config;
 use vetro_core::store_catalog::{self, Format};
 use vetro_core::theme::Theme;
-use vetro_shell::platform::{self, Platform, PlatformEvent, SurfaceSpec};
+use vetro_shell::platform::{self, PlatformEvent, SurfaceSpec};
 use vetro_ui::store_view::{self, StoreAction, StoreState};
 use vetro_ui::{Canvas, Ui};
 
@@ -28,7 +28,8 @@ fn run(only_installed: bool) -> Result<(), String> {
     let theme = Theme::from_config(&config);
     let mut platform = platform::connect()?;
     let scale = platform.scale();
-    let (width, height) = (store_view::WIDTH, store_view::HEIGHT);
+    let (screen_w, screen_h) = platform.screen_size().unwrap_or((1920.0, 1080.0));
+    let (width, height) = store_view::size_clamped(screen_w, screen_h);
     let id = platform.create_surface(SurfaceSpec::window(width, height, "App Store"))?;
     let canvas = Canvas::try_new(width, height, scale, &config.theme.font)?;
     let mut ui = Ui::new(canvas, theme.clone());
@@ -84,28 +85,7 @@ fn run(only_installed: bool) -> Result<(), String> {
         if let Some(action) = action {
             match action {
                 StoreAction::Install(index) => {
-                    let command = state
-                        .visible()
-                        .get(index)
-                        .map(|package| package.install_command());
-                    if let Some((program, args)) = command {
-                        match Command::new(program)
-                            .args(&args)
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .spawn()
-                        {
-                            Ok(handle) => {
-                                installing = Some(index);
-                                state.status =
-                                    Some(tr(state.lang, "store.installing").to_string());
-                                child = Some(handle);
-                            }
-                            Err(err) => {
-                                state.status = Some(format!("{program}: {err}"));
-                            }
-                        }
-                    }
+                    try_install(&mut state, &mut installing, &mut child, index);
                 }
                 StoreAction::Open(index) => {
                     if let Some(package) = state.visible().get(index) {
@@ -143,12 +123,19 @@ fn run(only_installed: bool) -> Result<(), String> {
             }
         }
 
-        for event in platform.poll(platform::FRAME)? {
+        let timeout = if child.is_some() || ui.hover.is_some() || ui.pressed.is_some() {
+            platform::FRAME
+        } else {
+            std::time::Duration::from_millis(250)
+        };
+        for event in platform.poll(timeout)? {
             match event {
                 PlatformEvent::Pointer { x, y, .. } => ui.set_pointer(x, y, true),
                 PlatformEvent::Leave { .. } => ui.pointer_leave(),
-                PlatformEvent::Button { x, y, pressed, .. } => {
-                    if pressed {
+                PlatformEvent::Button { x, y, button, pressed, .. } => {
+                    if button != 1 {
+                        // right/middle are not clicks
+                    } else if pressed {
                         ui.pointer_down(x, y);
                     } else {
                         ui.pointer_up(x, y);
@@ -164,23 +151,7 @@ fn run(only_installed: bool) -> Result<(), String> {
                         match action {
                             StoreAction::Close => running = false,
                             StoreAction::Install(index) => {
-                                let command = state
-                                    .visible()
-                                    .get(index)
-                                    .map(|package| package.install_command());
-                                if let Some((program, args)) = command {
-                                    if let Ok(handle) = Command::new(program)
-                                        .args(&args)
-                                        .stdout(Stdio::null())
-                                        .stderr(Stdio::null())
-                                        .spawn()
-                                    {
-                                        installing = Some(index);
-                                        state.status =
-                                            Some(tr(state.lang, "store.installing").to_string());
-                                        child = Some(handle);
-                                    }
-                                }
+                                try_install(&mut state, &mut installing, &mut child, index);
                             }
                             _ => {}
                         }
@@ -196,6 +167,41 @@ fn run(only_installed: bool) -> Result<(), String> {
     }
     platform.destroy_surface(id);
     Ok(())
+}
+
+/// Start an install unless one is already running (a second installer
+/// would lose the first child and run two package managers at once).
+fn try_install(
+    state: &mut StoreState,
+    installing: &mut Option<usize>,
+    child: &mut Option<std::process::Child>,
+    index: usize,
+) {
+    if child.is_some() {
+        state.status = Some(tr(state.lang, "store.installing").to_string());
+        return;
+    }
+    let command = state
+        .visible()
+        .get(index)
+        .map(|package| package.install_command());
+    if let Some((program, args)) = command {
+        match Command::new(program)
+            .args(&args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(handle) => {
+                *installing = Some(index);
+                state.status = Some(tr(state.lang, "store.installing").to_string());
+                *child = Some(handle);
+            }
+            Err(err) => {
+                state.status = Some(format!("{program}: {err}"));
+            }
+        }
+    }
 }
 
 fn tr(lang: vetro_core::Lang, key: &'static str) -> &'static str {
