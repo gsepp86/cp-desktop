@@ -8,6 +8,10 @@ name: release
 #   * a push to main whose commit message contains [publish] — handy from a
 #     phone, where creating a tag by hand is fiddly.
 #
+# The version always comes from [workspace.package] in Cargo.toml: the tag
+# is v<version>. A manually supplied tag must match it, and an existing tag
+# pointing at a different commit fails the run instead of being moved.
+#
 # The release only appears when the tests and the build passed.
 
 on:
@@ -19,9 +23,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to create (e.g. v0.2.1)"
-        required: true
-        default: "v0.2.1"
+        description: "Tag to create (optional; default v<version from Cargo.toml>, must match it)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -35,6 +39,48 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          VERSION=$(awk '
+            /^\[workspace\.package\]/ { in_pkg = 1; next }
+            /^\[/ { in_pkg = 0 }
+            in_pkg && /^version[[:space:]]*=/ {
+              gsub(/[" ]/, "", $3); print $3; exit
+            }' Cargo.toml)
+          if [ -z "$VERSION" ]; then
+            echo "::error::could not parse workspace version from Cargo.toml"
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if [ -n "$INPUT_TAG" ] && [ "$INPUT_TAG" != "$TAG" ]; then
+            echo "::error::tag $INPUT_TAG does not match Cargo.toml version $VERSION (expected $TAG)"
+            exit 1
+          fi
+          if [ "$REF_TYPE" = "tag" ] && [ "$REF_NAME" != "$TAG" ]; then
+            echo "::error::pushed tag $REF_NAME does not match Cargo.toml version $VERSION (expected $TAG)"
+            exit 1
+          fi
+          # An existing tag must already point at this commit; never move it.
+          git fetch --tags --force origin
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            TAGGED=$(git rev-list -n 1 "$TAG")
+            if [ "$TAGGED" != "$HEAD_SHA" ]; then
+              echo "::error::tag $TAG already exists at $TAGGED, not $HEAD_SHA; bump the version in Cargo.toml instead"
+              exit 1
+            fi
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Releasing $TAG from $HEAD_SHA"
 
       - name: System libraries
         run: |
@@ -48,22 +94,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build
-        run: cargo build --workspace --release --bins
+        run: cargo build --workspace --release --bins --locked
 
       - name: Package
         run: |
-          VERSION="${{ github.event.inputs.tag }}"
-          if [ -z "$VERSION" ]; then
-            if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
-              VERSION="${{ github.ref_name }}"
-            else
-              VERSION="v0.2.1"
-            fi
-          fi
-          NAME="cp-desktop-${VERSION}-x86_64-linux"
+          set -eu
+          NAME="cp-desktop-${TAG}-x86_64-linux"
           mkdir -p "dist/$NAME"
           cp target/release/cpdesktop-panel target/release/cpdesktop-settings \
              target/release/cpdesktop-calendar target/release/cpdesktop-screensaver \
@@ -73,8 +112,9 @@ jobs:
           cp README.md "dist/$NAME/"
           cp -r docs "dist/$NAME/"
           tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          (cd dist && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
           echo "ARCHIVE=dist/$NAME.tar.gz" >> "$GITHUB_ENV"
-          echo "TAG=$VERSION" >> "$GITHUB_ENV"
+          echo "CHECKSUM=dist/$NAME.tar.gz.sha256" >> "$GITHUB_ENV"
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -82,7 +122,9 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: CP-Desktop ${{ env.TAG }}
           generate_release_notes: true
-          files: ${{ env.ARCHIVE }}
+          files: |
+            ${{ env.ARCHIVE }}
+            ${{ env.CHECKSUM }}
           body: |
             Desktop environment moderno e leggero per Linux (Wayland e X11).
 
@@ -94,12 +136,14 @@ jobs:
             ```
             Oppure a mano:
             ```bash
-            sudo install -Dm755 cpdesktop-{panel,settings,calendar,screensaver,powerd} /usr/local/bin/
+            sudo install -Dm755 cpdesktop-{panel,settings,calendar,screensaver,powerd,store,setup} /usr/local/bin/
             ```
+            Verifica facoltativa del tarball: `sha256sum -c cp-desktop-*.tar.gz.sha256`.
+
             Richiede `libxkbcommon`. Su Wayland serve un compositor con
             `wlr-layer-shell` (consigliato **Sway**, leggerissimo); su X11 un
             window manager con EWMH.
 
-            Avvio: `exec-once = cpdesktop-panel` (Sway/Hyprland) oppure
-            `cpdesktop-panel &` in X11. Il README e `docs/INSTALL.md` hanno i
-            passi completi.
+            Avvio: su Sway `exec cpdesktop-panel`, su Hyprland
+            `exec-once = cpdesktop-panel`, oppure `cpdesktop-panel &` in X11.
+            Il README e `docs/INSTALL.md` hanno i passi completi.
